@@ -28,6 +28,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -60,7 +61,11 @@ class BrowserActivity : Activity() {
     private var colorHandler: ScriptHandler? = null
     private var colorHintUntil = 0L
     private var fullscreenEndedAt = -10_000L
+    private var fullscreenAskedAt = 0L
+    private var pageUrl = ""
+    private val positions by lazy { Positions(this) }
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
+    private val resumeJs by lazy { assets.open("resume.js").bufferedReader().readText() }
     private var server: PageServer? = null
     private val prefs by lazy { getSharedPreferences("tv", MODE_PRIVATE) }
     private val nsd by lazy { getSystemService(NsdManager::class.java) }
@@ -137,6 +142,10 @@ class BrowserActivity : Activity() {
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "tvAds", setOf("*")) { _, message, _, _, _ -> message.data?.let(::rememberAd) }
+            WebViewCompat.addWebMessageListener(web, "tvPos", setOf("*")) { _, message, _, _, reply -> message.data?.let { position(it, reply) } }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(web, resumeJs, setOf("*"))
+            }
         }
         applyAdblock()
         applyColor()
@@ -192,6 +201,18 @@ class BrowserActivity : Activity() {
         adImages = (adImages + key).toList().takeLast(500).toSet()
         prefs.edit().putString("adImages", adImages.joinToString("\n")).apply()
         log("광고 그림 기억 ${EventLog.short(url)}")
+    }
+
+    /** 페이지가 보내는 "위치 길이"는 저장하고, "? 길이"에는 보던 위치를 답한다. */
+    private fun position(message: String, reply: JavaScriptReplyProxy) {
+        val duration = message.substringAfter(' ').toDoubleOrNull() ?: return
+        if (message.startsWith("?")) {
+            val seconds = positions.find(pageUrl, duration)
+            if (seconds > 0) log("이어보기 ${seconds.toInt()}초")
+            reply.postMessage(seconds.toString())
+        } else {
+            message.substringBefore(' ').toDoubleOrNull()?.let { positions.save(pageUrl, it, duration) }
+        }
     }
 
     private fun applyColor() {
@@ -300,7 +321,6 @@ class BrowserActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (VolumeKeys.handle(this, event)) return true
         restoreFullscreen = false // 사용자가 조작하면 자동 복귀를 그만둔다.
         // 주소를 입력하는 동안에는 방향키를 TV 키보드가 쓴다.
         if (!address.hasFocus()) {
@@ -358,11 +378,14 @@ class BrowserActivity : Activity() {
 
     private fun videoFullscreen() {
         if (fullscreen != null) return
+        // 페이지가 바쁘면 몇 초 걸리므로 누르자마자 알린다.
+        fullscreenAskedAt = SystemClock.elapsedRealtime()
+        showHint("전체화면으로 바꾸는 중…", 6_000)
         // 웹은 사용자가 방금 키를 눌렀을 때만 전체화면을 허용하므로, 페이지에 영향 없는 키를 먼저 보낸다.
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             web.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_INSERT))
         }
-        web.postDelayed({ web.evaluateJavascript("$videoKeys;__tvFullscreen()", null) }, 100)
+        web.postDelayed({ web.evaluateJavascript("$videoKeys;__tvFullscreen()") { if (it == "false") hint.visibility = View.GONE } }, 100)
     }
 
     /** 페이지가 전체화면이 된 것을 확인하고, 그 화면이 그려질 때까지 기다렸다가 안내한다. */
@@ -457,8 +480,10 @@ class BrowserActivity : Activity() {
     private inner class Client : WebViewClient() {
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
             address.setText(url)
+            pageUrl = url
             // 구형 WebView는 문서 시작 스크립트를 지원하지 않는다.
             if (adblock && adblockHandler == null) view.evaluateJavascript(adblockJs, null)
+            if (colorHandler == null) view.evaluateJavascript(resumeJs, null)
             if (colorHandler == null) view.evaluateJavascript(ColorBoost.js(ColorBoost.level(this@BrowserActivity)), null)
             log("페이지 ${EventLog.short(url)} · ${EventLog.ram(this@BrowserActivity)}")
         }
@@ -514,7 +539,8 @@ class BrowserActivity : Activity() {
             view.setBackgroundColor(0xFF000000.toInt())
             cursor.sleep()
             // 새 영상을 불러오는 중이면 화면이 커지기까지 몇 초 걸린다. 실제로 그려진 뒤에 버튼을 안내한다.
-            val begin = SystemClock.elapsedRealtime()
+            val now = SystemClock.elapsedRealtime()
+            val begin = if (now - fullscreenAskedAt < 15_000) fullscreenAskedAt else now
             showHint("전체화면으로 바꾸는 중…", 15_000)
             awaitFullscreen(view, begin)
             showPlayButton()

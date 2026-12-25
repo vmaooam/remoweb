@@ -126,4 +126,10 @@ class CoreTest {
         }
         s.stop()
     }
+
+    @Test fun positions() {
+        assertEquals(Positions.key("https://a1.example/v/12?ep=3#x"), Positions.key("https://a2.example/v/12?ep=3"))
+        assertEquals(null, Positions.key("https://a1.example/"))
+        assertEquals(listOf(false, true, false), listOf(10.0, 600.0, 3560.0).map { Positions.worthKeeping(it, 3600.0) })
+    }
 }

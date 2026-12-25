@@ -31,6 +31,7 @@
     var el = largest(all.filter(function (v) { return !v.paused; })) || largest(all) ||
       largest(find(document, 'IFRAME').filter(function (f) { return area(f) > innerWidth * innerHeight / 5; }));
     if (el) box(el).requestFullscreen();
+    return !!el;
   };
 
   // 영상 자체가 아니라 감싼 상자를 키운다. 사이트가 끊긴 영상을 새로 만들어 끼워도 전체화면이 풀리지 않고,
