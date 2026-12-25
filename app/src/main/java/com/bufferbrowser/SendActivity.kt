@@ -1,6 +1,7 @@
 package com.bufferbrowser
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -25,6 +26,8 @@ class SendActivity : Activity() {
 
     private lateinit var address: EditText
     private lateinit var message: TextView
+    private var seenClip: String? = null
+    private var shared = false
     private lateinit var list: ArrayAdapter<Tv>
     private val prefs by lazy { getSharedPreferences("tablet", MODE_PRIVATE) }
     private val nsd by lazy { getSystemService(NsdManager::class.java) }
@@ -44,6 +47,7 @@ class SendActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
             addView(address, -1, -2)
+            addView(Button(context).apply { text = "붙여넣기"; setOnClickListener { paste() } }, -2, -2)
             addView(message, -1, -2)
             addView(Button(context).apply { text = "TV 로그 가져오기"; setOnClickListener { pickLog() } }, -2, -2)
             addView(ListView(context).apply {
@@ -62,6 +66,28 @@ class SendActivity : Activity() {
     private fun readShared(intent: Intent) {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         address.setText(findUrl(text) ?: text)
+        shared = true
+    }
+
+    private fun copiedUrl(): String? {
+        val clip = getSystemService(ClipboardManager::class.java).primaryClip ?: return null
+        return if (clip.itemCount == 0) null else findUrl(clip.getItemAt(0).coerceToText(this).toString())
+    }
+
+    /** 적혀 있던 주소를 지우고 복사한 링크를 넣는다. */
+    private fun paste() {
+        val url = copiedUrl()
+        if (url == null) message.text = "복사한 링크가 없습니다" else address.setText(url)
+    }
+
+    // 클립보드는 화면이 포커스를 얻은 뒤에만 읽을 수 있다. 새로 복사한 링크일 때만 자동으로 넣는다.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        val url = copiedUrl()
+        if (url != null && url != seenClip && !shared) address.setText(url)
+        seenClip = url
+        shared = false
     }
 
     override fun onStart() {

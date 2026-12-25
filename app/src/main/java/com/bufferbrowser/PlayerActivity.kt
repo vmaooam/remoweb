@@ -67,6 +67,7 @@ class PlayerActivity : Activity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(source)).build()
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                if (player == null) return
                 val http = generateSequence<Throwable>(error) { it.cause }
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
                 // 색감 처리를 못 하는 TV라면 원본으로 되돌려 이어서 재생한다.
@@ -230,8 +231,9 @@ class PlayerActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
-        player?.release()
-        player = null
+        val p = player
+        player = null // 닫는 중에 나는 오류는 무시한다.
+        p?.release()
         super.onDestroy()
     }
 

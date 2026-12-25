@@ -46,6 +46,16 @@
       for (var n = a; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') floating = true;
       if (floating || r.width >= r.height * 3) hide(a);
     });
+    // "필수 구독", "텔레그램" 같은 가로로 긴 홍보 띠. 그 띠만 감싼 상자도 함께 숨긴다.
+    document.querySelectorAll('a[href]').forEach(function (a) {
+      var t = a.textContent.replace(/\s+/g, '');
+      if (t.length > 40 || !(/필수구독/.test(t) || external(a.href) && /구독|대피소|텔레그램/.test(t))) return;
+      var r = a.getBoundingClientRect();
+      if (r.width < innerWidth * 0.6 || r.height > 200) return;
+      var box = a;
+      while (box.parentElement && box.parentElement !== document.body && box.parentElement.childElementCount === 1) box = box.parentElement;
+      hide(box);
+    });
     // "오늘 그만보기" 글자가 든 떠 있는 상자
     document.querySelectorAll('a,button,span,div,p,label').forEach(function (el) {
       if (el.childElementCount > 2) return;
