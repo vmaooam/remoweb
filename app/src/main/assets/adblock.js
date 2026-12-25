@@ -68,16 +68,29 @@
     });
   }
 
-  var pending = false;
+  // 페이지가 뜨는 동안에는 화면에 그려지기 직전에 지워 광고가 비치지 않게 하고, 그 뒤에는 0.5초에 한 번만 살핀다.
+  // 느린 TV에서 페이지가 늦게 뜨지 않도록, 지우는 데 걸린 시간의 5배만큼은 쉰다.
+  var pending = false, restUntil = 0, busyUntil = performance.now() + 10000;
+  function run() {
+    pending = false;
+    if (!document.body) return;
+    var begin = performance.now();
+    clean();
+    var end = performance.now();
+    restUntil = end + (end - begin) * 5;
+  }
   function schedule() {
     if (pending) return;
     pending = true;
-    setTimeout(function () { pending = false; if (document.body) clean(); }, 500);
+    var now = performance.now();
+    if (now > busyUntil) setTimeout(run, 500);
+    else if (now >= restUntil) requestAnimationFrame(run);
+    else setTimeout(function () { requestAnimationFrame(run); }, restUntil - now);
   }
-  function start() {
-    schedule();
-    new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-    window.addEventListener('load', schedule);
-  }
-  if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start);
+  // 문서가 비어 있을 때부터 지켜본다.
+  new MutationObserver(schedule).observe(document, { childList: true, subtree: true });
+  // 그림은 다 받아야 크기를 알 수 있다.
+  document.addEventListener('load', schedule, true);
+  window.addEventListener('load', function () { busyUntil = performance.now() + 5000; schedule(); });
+  schedule();
 })();
