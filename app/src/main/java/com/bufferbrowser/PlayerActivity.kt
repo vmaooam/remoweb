@@ -194,6 +194,7 @@ class PlayerActivity : Activity() {
 
     // 확인: 재생/일시정지, 좌우: 10초 이동, 위: 영상 정보, 아래: 색감 바꾸기.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (VolumeKeys.handle(this, event)) return true
         val p = player ?: return super.dispatchKeyEvent(event)
         val action: () -> Unit = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {

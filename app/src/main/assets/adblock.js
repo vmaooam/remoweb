@@ -133,11 +133,14 @@
   }
 
   // 새로 들어온 것만 화면에 그려지기 직전에 확인한다. 매번 전체를 훑으면 느린 TV에서 광고가 비친다.
-  var fresh = new Set(), pending = false, scanning = false;
+  var fresh = new Set(), pending = false, scanning = false, busyUntil = performance.now() + 15000;
   function add(el) {
     if (fresh.has(el)) return; // 이미 넣었으면 안쪽도 들어 있다.
     fresh.add(el);
     el.querySelectorAll(TARGETS).forEach(function (e) { fresh.add(e); });
+    schedule();
+  }
+  function schedule() {
     if (!pending) { pending = true; requestAnimationFrame(run); }
   }
   function run() {
@@ -147,11 +150,12 @@
     pending = false;
     list.forEach(check);
   }
-  // 스타일이 늦게 바뀌어 놓친 것은 0.5초에 한 번 전체를 훑어 찾는다.
+  // 스타일이 늦게 바뀌어 놓친 것은 전체를 훑어 찾는다. 페이지가 뜰 때는 0.5초, 그 뒤에는 5초에 한 번만 하고,
+  // 전체화면으로 영상을 볼 때는 TV가 느려지지 않게 하지 않는다.
   function scan() {
-    if (scanning) return;
+    if (scanning || document.fullscreenElement) return;
     scanning = true;
-    setTimeout(function () { scanning = false; if (document.body) add(document.body); }, 500);
+    setTimeout(function () { scanning = false; if (document.body && !document.fullscreenElement) add(document.body); }, performance.now() < busyUntil ? 500 : 5000);
   }
   // 문서가 비어 있을 때부터 지켜본다.
   new MutationObserver(function (records) {
@@ -159,11 +163,12 @@
       if (r.type === 'attributes') return add(r.target);
       r.addedNodes.forEach(function (n) {
         if (n.nodeType === 1) add(n);
-        else if (n.nodeType === 3 && r.target.nodeType === 1 && r.target !== document.body) fresh.add(r.target);
+        else if (n.nodeType === 3 && r.target.nodeType === 1 && r.target !== document.body) { fresh.add(r.target); schedule(); }
       });
     });
     scan();
   }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
   document.addEventListener('load', scan, true);
-  window.addEventListener('load', scan);
+  window.addEventListener('load', function () { busyUntil = performance.now() + 5000; scan(); });
+  document.addEventListener('fullscreenchange', scan);
 })();

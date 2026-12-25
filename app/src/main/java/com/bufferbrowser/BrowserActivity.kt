@@ -299,6 +299,7 @@ class BrowserActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (VolumeKeys.handle(this, event)) return true
         // 주소를 입력하는 동안에는 방향키를 TV 키보드가 쓴다.
         if (!address.hasFocus()) {
             // 전체화면에서는 영상 조작이 기본이고, 위 키로 커서를 부른 동안에만 마우스가 된다.
@@ -349,6 +350,24 @@ class BrowserActivity : Activity() {
             web.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_INSERT))
         }
         web.postDelayed({ web.evaluateJavascript("$videoKeys;__tvFullscreen()", null) }, 100)
+    }
+
+    /** 페이지가 전체화면이 된 것을 확인하고, 그 화면이 그려질 때까지 기다렸다가 안내한다. */
+    private fun awaitFullscreen(view: View, begin: Long) {
+        if (fullscreen !== view || isDestroyed) return
+        web.evaluateJavascript("!!document.fullscreenElement") { done ->
+            if (done != "true") {
+                web.postDelayed({ awaitFullscreen(view, begin) }, 100)
+                return@evaluateJavascript
+            }
+            web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                override fun onComplete(id: Long) {
+                    if (fullscreen !== view) return
+                    log("전체화면 ${SystemClock.elapsedRealtime() - begin}ms")
+                    showHint("◀ ▶ 10초 이동    확인 재생/정지    ▲ 마우스    ▼ 색감", 4_000)
+                }
+            })
+        }
     }
 
     private fun showHint(text: String, ms: Long) {
@@ -478,12 +497,16 @@ class BrowserActivity : Activity() {
             page.addView(view, -1, -1)
             view.setBackgroundColor(0xFF000000.toInt())
             cursor.sleep()
-            showHint("◀ ▶ 10초 이동    확인 재생/정지    ▲ 마우스    ▼ 색감", 4_000)
+            // 새 영상을 불러오는 중이면 화면이 커지기까지 몇 초 걸린다. 실제로 그려진 뒤에 버튼을 안내한다.
+            val begin = SystemClock.elapsedRealtime()
+            showHint("전체화면으로 바꾸는 중…", 15_000)
+            awaitFullscreen(view, begin)
             showPlayButton()
         }
 
         override fun onHideCustomView() {
             log("전체화면 끝")
+            hint.visibility = View.GONE
             fullscreen?.let(page::removeView)
             fullscreen = null
             fullscreenCallback = null
