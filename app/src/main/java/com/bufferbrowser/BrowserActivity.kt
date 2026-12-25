@@ -59,6 +59,7 @@ class BrowserActivity : Activity() {
     @Volatile private var adImages: Set<String> = emptySet()
     private var colorHandler: ScriptHandler? = null
     private var colorHintUntil = 0L
+    private var fullscreenEndedAt = -10_000L
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
     private var server: PageServer? = null
     private val prefs by lazy { getSharedPreferences("tv", MODE_PRIVATE) }
@@ -300,6 +301,7 @@ class BrowserActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (VolumeKeys.handle(this, event)) return true
+        restoreFullscreen = false // 사용자가 조작하면 자동 복귀를 그만둔다.
         // 주소를 입력하는 동안에는 방향키를 TV 키보드가 쓴다.
         if (!address.hasFocus()) {
             // 전체화면에서는 영상 조작이 기본이고, 위 키로 커서를 부른 동안에만 마우스가 된다.
@@ -341,6 +343,17 @@ class BrowserActivity : Activity() {
             showHint(label, 1_000)
         }
         return true
+    }
+
+    /** 웹 엔진이 죽어 페이지를 다시 연 뒤, 보던 전체화면으로 돌아간다. 영상이 뜰 때까지 몇 번 시도한다. */
+    private fun returnToFullscreen(tries: Int) {
+        if (!restoreFullscreen || isDestroyed) return
+        if (fullscreen != null || tries == 0) {
+            restoreFullscreen = false
+            return
+        }
+        videoFullscreen()
+        web.postDelayed({ returnToFullscreen(tries - 1) }, 4_000)
     }
 
     private fun videoFullscreen() {
@@ -452,6 +465,7 @@ class BrowserActivity : Activity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             prefs.edit().putString("last", url).apply()
+            if (restoreFullscreen) web.postDelayed({ returnToFullscreen(6) }, 2_000)
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -481,6 +495,8 @@ class BrowserActivity : Activity() {
         // 메모리 부족 등으로 웹 엔진이 죽으면 앱까지 꺼지지 않게 화면을 다시 만든다.
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             log("웹 엔진 종료 crash=${detail.didCrash()} · ${EventLog.ram(this@BrowserActivity)}")
+            // 전체화면이 먼저 풀리고 나서 여기로 올 수도 있다.
+            restoreFullscreen = fullscreen != null || SystemClock.elapsedRealtime() - fullscreenEndedAt < 2_000
             recreate()
             return true
         }
@@ -506,6 +522,7 @@ class BrowserActivity : Activity() {
 
         override fun onHideCustomView() {
             log("전체화면 끝")
+            fullscreenEndedAt = SystemClock.elapsedRealtime()
             hint.visibility = View.GONE
             fullscreen?.let(page::removeView)
             fullscreen = null
@@ -517,6 +534,8 @@ class BrowserActivity : Activity() {
 
     companion object {
         private const val SAMPLE_MS = 300_000L
+        /** 화면을 다시 만들어도 남아 있어야 한다. */
+        private var restoreFullscreen = false
         private const val PAUSE = "document.querySelectorAll('video,audio').forEach(v => v.pause())"
         const val SAMPLE = "https://www.visualon.com/index.php/html5-player-chromecast-demo/"
 
