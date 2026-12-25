@@ -42,6 +42,14 @@ class CoreTest {
         assertEquals("a.com/…/v.m3u8", EventLog.short("https://a.com/secret/v.m3u8?token=abc"))
     }
 
+    @Test fun adBlock() {
+        assertTrue(AdBlock.blocks("https://ad.doubleclick.net/x.js?a=|b"))
+        assertTrue(AdBlock.blocks("https://www.coupang.com/ads/1"))
+        assertFalse(AdBlock.blocks("https://www.coupang.com/vp/1"))
+        assertFalse(AdBlock.blocks("https://notcriteo.com/a.js"))
+        assertFalse(AdBlock.blocks("https://a.com/banner/movie.m3u8"))
+    }
+
     @Test fun addressBar() {
         assertEquals("https://naver.com", BrowserActivity.toUrl("naver.com"))
         assertEquals("http://a.b/c", BrowserActivity.toUrl("http://a.b/c"))

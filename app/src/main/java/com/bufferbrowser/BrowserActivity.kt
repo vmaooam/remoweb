@@ -27,8 +27,10 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
 /** TV용 브라우저. 영상이 감지되면 "TV 플레이어로 보기" 버튼을 띄운다. */
@@ -49,6 +51,9 @@ class BrowserActivity : Activity() {
     private val detector = MediaDetector()
     private var recovery: Runnable? = null
     private var recovered = false
+    @Volatile private var adblock = true
+    private var adblockHandler: ScriptHandler? = null
+    private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
     private var server: PageServer? = null
     private val prefs by lazy { getSharedPreferences("tv", MODE_PRIVATE) }
     private val nsd by lazy { getSystemService(NsdManager::class.java) }
@@ -78,12 +83,24 @@ class BrowserActivity : Activity() {
             }
         }
         pinText = TextView(this).apply { textSize = 14f; setPadding(24, 0, 24, 0) }
+        adblock = prefs.getBoolean("adblock", true)
         bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(0xFFEEEEEE.toInt())
             addView(Button(context).apply { text = "◀"; setOnClickListener { if (web.canGoBack()) web.goBack() } })
             addView(Button(context).apply { text = "⟳"; setOnClickListener { web.reload() } })
             addView(address, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(context).apply {
+                fun label() { text = if (adblock) "광고 차단 켬" else "광고 차단 끔" }
+                label()
+                setOnClickListener {
+                    adblock = !adblock
+                    prefs.edit().putBoolean("adblock", adblock).apply()
+                    label()
+                    applyAdblock()
+                    web.reload()
+                }
+            })
             addView(pinText)
         }
         web = WebView(this).apply {
@@ -100,6 +117,7 @@ class BrowserActivity : Activity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, videoKeys, setOf("*"))
         }
+        applyAdblock()
         playButton = Button(this).apply {
             text = "▶ TV 플레이어로 보기"
             textSize = 20f
@@ -136,6 +154,14 @@ class BrowserActivity : Activity() {
         open(prefs.getString("last", null) ?: SAMPLE)
         // 연결 번호가 주소줄에 있으므로 태블릿을 연결하기 전에는 보이게 둔다.
         if (!paired()) bar.visibility = View.VISIBLE
+    }
+
+    private fun applyAdblock() {
+        adblockHandler?.remove()
+        adblockHandler = null
+        if (adblock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            adblockHandler = WebViewCompat.addDocumentStartJavaScript(web, adblockJs, setOf("*"))
+        }
     }
 
     private fun paired() = prefs.getStringSet("tokens", emptySet())!!.isNotEmpty()
@@ -341,6 +367,8 @@ class BrowserActivity : Activity() {
     private inner class Client : WebViewClient() {
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
             address.setText(url)
+            // 구형 WebView는 문서 시작 스크립트를 지원하지 않는다.
+            if (adblock && adblockHandler == null) view.evaluateJavascript(adblockJs, null)
             log("페이지 ${EventLog.short(url)} · ${EventLog.ram(this@BrowserActivity)}")
         }
 
@@ -352,6 +380,9 @@ class BrowserActivity : Activity() {
             if (request.isForMainFrame) {
                 detector.clear()
                 runOnUiThread { showPlayButton() }
+            }
+            if (adblock && AdBlock.blocks(request.url.toString())) {
+                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
             }
             if (detector.onRequest(request.url.toString(), request.requestHeaders)) {
                 log("영상 찾음 ${EventLog.short(request.url.toString())}")
@@ -375,7 +406,7 @@ class BrowserActivity : Activity() {
 
         // intent:// 같은 앱 실행 주소는 열지 않는다.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-            request.url.scheme != "http" && request.url.scheme != "https"
+            request.url.scheme != "http" && request.url.scheme != "https" || adblock && AdBlock.blocks(request.url.toString())
     }
 
     private inner class Chrome : WebChromeClient() {

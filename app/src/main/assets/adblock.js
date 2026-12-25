@@ -1,0 +1,73 @@
+// 팝업, 가짜 클릭, 배너를 막는다. 사이트를 가리지 않으므로 광고가 확실한 것만 건드린다.
+(function () {
+  if (window.__tvAdblock) return;
+  window.__tvAdblock = true;
+
+  // a.example.co.kr과 example.co.kr을 같은 사이트로 본다.
+  function site(host) {
+    var p = host.toLowerCase().split('.');
+    var two = p.length > 2 && p[p.length - 1].length === 2 && p[p.length - 2].length <= 3;
+    return p.slice(two ? -3 : -2).join('.');
+  }
+  function external(url) {
+    try {
+      var u = new URL(url, location.href);
+      return /^https?:$/.test(u.protocol) && site(u.hostname) !== site(location.hostname);
+    } catch (e) { return false; }
+  }
+
+  // 새 창: 같은 사이트만 허용한다. 빈 창을 먼저 열고 주소를 넣는 팝업도 막는다.
+  var open = window.open;
+  window.open = function (url) {
+    if (!url || /^(about|javascript|data):/i.test(url) || external(url)) return null;
+    return open.apply(window, arguments);
+  };
+
+  // 다른 사이트를 새 창으로 여는 링크 중 스크립트가 누른 것과 글자 없는 것(배너, 투명 덮개)을 막는다.
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest && e.target.closest('a[target="_blank"]');
+    if (a && external(a.href) && (!e.isTrusted || !a.textContent.trim())) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+
+  function hide(el) { el.style.setProperty('display', 'none', 'important'); }
+
+  function clean() {
+    document.querySelectorAll('ins.adsbygoogle,iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"]').forEach(hide);
+    // 다른 사이트로 가는 그림 링크 중 가로로 긴 배너이거나 화면에 떠 있는 것
+    document.querySelectorAll('a[href] img').forEach(function (img) {
+      var a = img.closest('a');
+      if (!external(a.href) || a.textContent.trim()) return;
+      var r = img.getBoundingClientRect();
+      if (r.width < 200) return;
+      var floating = false;
+      for (var n = a; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') floating = true;
+      if (floating || r.width >= r.height * 3) hide(a);
+    });
+    // "오늘 그만보기" 글자가 든 떠 있는 상자
+    document.querySelectorAll('a,button,span,div,p,label').forEach(function (el) {
+      if (el.childElementCount > 2) return;
+      var t = el.textContent.replace(/\s+/g, '');
+      if (t.length > 16 || !/오늘(하루)?(그만|안|열지|보지)/.test(t)) return;
+      var box = null;
+      for (var n = el; n && n !== document.body; n = n.parentElement) if (/fixed|absolute/.test(getComputedStyle(n).position)) box = n;
+      if (!box || box.querySelector('video')) return;
+      hide(box);
+    });
+  }
+
+  var pending = false;
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    setTimeout(function () { pending = false; if (document.body) clean(); }, 500);
+  }
+  function start() {
+    schedule();
+    new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener('load', schedule);
+  }
+  if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
