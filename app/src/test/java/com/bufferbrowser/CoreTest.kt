@@ -61,6 +61,12 @@ class CoreTest {
         assertTrue(r - b > 0.4f)
     }
 
+    @Test fun adImageKey() {
+        assertEquals("https://a.com/b.GIF", AdBlock.imageKey("https://a.com/b.GIF?t=1#x"))
+        assertEquals("https://a.com/img?id=1", AdBlock.imageKey("https://a.com/img?id=1"))
+        assertEquals("GIF89a", String(AdBlock.PIXEL, 0, 6))
+    }
+
     @Test fun addressBar() {
         assertEquals("https://naver.com", BrowserActivity.toUrl("naver.com"))
         assertEquals("http://a.b/c", BrowserActivity.toUrl("http://a.b/c"))

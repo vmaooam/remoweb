@@ -20,7 +20,7 @@ import java.net.URL
  */
 object Updater {
     private const val EVERY_MS = 6 * 3_600_000L
-    private var checkedAt = -EVERY_MS
+    @Volatile private var checkedAt = -EVERY_MS
 
     fun check(activity: Activity) {
         val now = SystemClock.elapsedRealtime()
@@ -32,7 +32,10 @@ object Updater {
                 if (json.getInt("code") > BuildConfig.VERSION_CODE) {
                     activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) ask(activity, json) }
                 }
-            }.onFailure { EventLog.add(activity.applicationContext, "업데이트 확인 실패: $it") }
+            }.onFailure {
+                checkedAt = -EVERY_MS // TV를 막 켜서 인터넷이 아직이면 다음에 화면이 뜰 때 다시 확인한다.
+                EventLog.add(activity.applicationContext, "업데이트 확인 실패: $it")
+            }
         }.start()
     }
 

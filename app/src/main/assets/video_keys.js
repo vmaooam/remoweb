@@ -38,7 +38,7 @@
   function box(el) {
     var b = el.parentElement;
     if (!b || b === document.body || el.getRootNode() !== document) return el;
-    for (var p = b.parentElement; p && p !== document.body && area(p) <= area(el) * 1.1; p = p.parentElement) b = p;
+    for (var p = b.parentElement; p && p !== document.body && area(p) >= area(el) * 0.9 && area(p) <= area(el) * 1.1; p = p.parentElement) b = p;
     document.querySelectorAll('[data-tvfs]').forEach(function (e) { e.removeAttribute('data-tvfs'); });
     for (var m = el.parentElement; m !== b; m = m.parentElement) m.setAttribute('data-tvfs', 'in');
     b.setAttribute('data-tvfs', el.tagName);

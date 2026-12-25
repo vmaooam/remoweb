@@ -6,7 +6,7 @@
   // a.example.co.kr과 example.co.kr을 같은 사이트로 본다.
   function site(host) {
     var p = host.toLowerCase().split('.');
-    var two = p.length > 2 && p[p.length - 1].length === 2 && p[p.length - 2].length <= 3;
+    var two = p.length > 2 && p[p.length - 1].length === 2 && /^(co|com|net|org|or|go|gov|ac|edu|ne|pe|re)$/.test(p[p.length - 2]);
     return p.slice(two ? -3 : -2).join('.');
   }
   function external(url) {
@@ -34,63 +34,136 @@
 
   function hide(el) { el.style.setProperty('display', 'none', 'important'); }
 
-  function clean() {
-    document.querySelectorAll('ins.adsbygoogle,iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"]').forEach(hide);
-    // 다른 사이트로 가는 그림 링크 중 가로로 긴 배너이거나 화면에 떠 있는 것
-    document.querySelectorAll('a[href] img').forEach(function (img) {
-      var a = img.closest('a');
-      if (!external(a.href) || a.textContent.trim()) return;
-      var r = img.getBoundingClientRect();
-      if (r.width < 200) return;
-      var floating = false;
-      for (var n = a; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') floating = true;
-      if (floating || r.width >= r.height * 3) hide(a);
-    });
-    // "필수 구독", "텔레그램" 같은 가로로 긴 홍보 띠. 그 띠만 감싼 상자도 함께 숨긴다.
-    document.querySelectorAll('a[href]').forEach(function (a) {
-      var t = a.textContent.replace(/\s+/g, '');
-      if (t.length > 40 || !(/필수구독/.test(t) || external(a.href) && /구독|대피소|텔레그램/.test(t))) return;
-      var r = a.getBoundingClientRect();
-      if (r.width < innerWidth * 0.6 || r.height > 200) return;
-      var box = a;
-      while (box.parentElement && box.parentElement !== document.body && box.parentElement.childElementCount === 1) box = box.parentElement;
-      hide(box);
-    });
-    // "오늘 그만보기" 글자가 든 떠 있는 상자
-    document.querySelectorAll('a,button,span,div,p,label').forEach(function (el) {
-      if (el.childElementCount > 2) return;
-      var t = el.textContent.replace(/\s+/g, '');
-      if (t.length > 16 || !/오늘(하루)?(그만|안|열지|보지)/.test(t)) return;
-      var box = null;
-      for (var n = el; n && n !== document.body; n = n.parentElement) if (/fixed|absolute/.test(getComputedStyle(n).position)) box = n;
-      if (!box || box.querySelector('video')) return;
-      hide(box);
+  // 덜 읽은 페이지에서는 본문을 감싼 상자도 광고만 든 것처럼 보이므로,
+  // 숨긴 상자 안의 내용이 달라지면 되돌리고 다시 판단한다.
+  var boxes = [];
+  function size(el) { return el.getElementsByTagName('*').length + ':' + el.textContent.length; }
+  function hideBox(el) {
+    if (boxes.some(function (b) { return b.el === el; })) return;
+    boxes.push({ el: el, size: size(el), display: el.style.display });
+    hide(el);
+  }
+  function recheck() {
+    boxes = boxes.filter(function (b) {
+      if (!b.el.isConnected) return false;
+      if (size(b.el) === b.size) return true;
+      b.el.style.display = b.display;
+      add(b.el);
+      return false;
     });
   }
 
-  // 페이지가 뜨는 동안에는 화면에 그려지기 직전에 지워 광고가 비치지 않게 하고, 그 뒤에는 0.5초에 한 번만 살핀다.
-  // 느린 TV에서 페이지가 늦게 뜨지 않도록, 지우는 데 걸린 시간의 5배만큼은 쉰다.
-  var pending = false, restUntil = 0, busyUntil = performance.now() + 10000;
-  function run() {
-    pending = false;
-    if (!document.body) return;
-    var begin = performance.now();
-    clean();
-    var end = performance.now();
-    restUntil = end + (end - begin) * 5;
+  // 광고 그림의 주소를 앱에 알려, 다음부터는 받지 않게 한다.
+  function report(img) {
+    var url = img.currentSrc || img.src;
+    if (window.tvAds && /^https?:/.test(url)) window.tvAds.postMessage(url);
   }
-  function schedule() {
-    if (pending) return;
-    pending = true;
-    var now = performance.now();
-    if (now > busyUntil) setTimeout(run, 500);
-    else if (now >= restUntil) requestAnimationFrame(run);
-    else setTimeout(function () { requestAnimationFrame(run); }, restUntil - now);
+
+  // 다른 사이트로 가는 그림 링크 중 가로로 긴 배너이거나 화면에 떠 있는 것.
+  // 크기는 그림을 받기 시작해야 알 수 있으므로 그때까지 가려 둔다.
+  var waiting = new Set();
+  function checkImage(img) {
+    var a = img.closest('a[href]');
+    var ad = false;
+    if (a && external(a.href) && !a.textContent.trim()) {
+      var r = img.getBoundingClientRect();
+      if (r.width >= 200) {
+        ad = r.width >= r.height * 3 && r.height > 0;
+        for (var n = a; n && n !== document.body && !ad; n = n.parentElement) ad = getComputedStyle(n).position === 'fixed';
+      }
+      // 앱이 막은 광고 그림은 1x1로 온다.
+      if (img.naturalWidth === 1) ad = true;
+      else if (ad) report(img);
+      if (!ad && !img.complete && !img.naturalWidth) {
+        if (!waiting.has(img)) {
+          waiting.add(img);
+          img.style.setProperty('visibility', 'hidden', 'important');
+          if (waiting.size === 1) setTimeout(poll, 50);
+        }
+        return;
+      }
+    }
+    if (waiting.delete(img)) img.style.removeProperty('visibility');
+    if (ad) hideBox(a);
+  }
+  function poll() {
+    waiting.forEach(function (img) { if (img.isConnected) checkImage(img); else waiting.delete(img); });
+    if (waiting.size) setTimeout(poll, 50);
+  }
+
+  // "필수 구독", "텔레그램" 같은 가로로 긴 홍보 띠. 그 띠만 감싼 상자도 함께 숨긴다.
+  function checkStrip(a) {
+    var t = a.textContent.replace(/\s+/g, '');
+    if (t.length > 40 || !(/필수구독/.test(t) || external(a.href) && /구독|대피소|텔레그램/.test(t))) return;
+    var r = a.getBoundingClientRect();
+    if (r.width < innerWidth * 0.6 || r.height > 200) return;
+    var box = a;
+    while (box.parentElement && box.parentElement !== document.body && box.parentElement.childElementCount === 1) box = box.parentElement;
+    hideBox(box);
+  }
+
+  // "오늘 그만보기" 글자가 든 떠 있는 상자
+  function checkPopup(el) {
+    if (el.childElementCount > 2) return;
+    var t = el.textContent.replace(/\s+/g, '');
+    if (t.length > 16 || !/오늘(은|하루)?(동안)?(이창을?)?(다시)?(그만보|안보기|안보이|열지않|보지않)/.test(t)) return;
+    var box = null;
+    for (var n = el; n && n !== document.body; n = n.parentElement) {
+      if (!/fixed|absolute/.test(getComputedStyle(n).position)) continue;
+      // 화면을 거의 다 덮는 상자는 팝업이 아니라 페이지일 수 있다.
+      var r = n.getBoundingClientRect();
+      if (r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.95 || n.querySelector('video')) break;
+      box = n;
+    }
+    if (!box) return;
+    box.querySelectorAll('img').forEach(function (img) { if (img.getBoundingClientRect().width >= 200) report(img); });
+    hideBox(box);
+  }
+
+  var FRAMES = 'ins.adsbygoogle,iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"]';
+  var TARGETS = 'a,button,span,div,p,label,img,ins,iframe';
+  function check(el) {
+    if (!el.isConnected) return;
+    if (el.tagName === 'IMG') checkImage(el);
+    else if (el.matches(FRAMES)) hide(el);
+    else if (el.matches(TARGETS)) {
+      if (el.tagName === 'A' && el.href) checkStrip(el);
+      checkPopup(el);
+    }
+  }
+
+  // 새로 들어온 것만 화면에 그려지기 직전에 확인한다. 매번 전체를 훑으면 느린 TV에서 광고가 비친다.
+  var fresh = new Set(), pending = false, scanning = false;
+  function add(el) {
+    if (fresh.has(el)) return; // 이미 넣었으면 안쪽도 들어 있다.
+    fresh.add(el);
+    el.querySelectorAll(TARGETS).forEach(function (e) { fresh.add(e); });
+    if (!pending) { pending = true; requestAnimationFrame(run); }
+  }
+  function run() {
+    recheck();
+    var list = fresh;
+    fresh = new Set();
+    pending = false;
+    list.forEach(check);
+  }
+  // 스타일이 늦게 바뀌어 놓친 것은 0.5초에 한 번 전체를 훑어 찾는다.
+  function scan() {
+    if (scanning) return;
+    scanning = true;
+    setTimeout(function () { scanning = false; if (document.body) add(document.body); }, 500);
   }
   // 문서가 비어 있을 때부터 지켜본다.
-  new MutationObserver(schedule).observe(document, { childList: true, subtree: true });
-  // 그림은 다 받아야 크기를 알 수 있다.
-  document.addEventListener('load', schedule, true);
-  window.addEventListener('load', function () { busyUntil = performance.now() + 5000; schedule(); });
-  schedule();
+  new MutationObserver(function (records) {
+    records.forEach(function (r) {
+      if (r.type === 'attributes') return add(r.target);
+      r.addedNodes.forEach(function (n) {
+        if (n.nodeType === 1) add(n);
+        else if (n.nodeType === 3 && r.target.nodeType === 1 && r.target !== document.body) fresh.add(r.target);
+      });
+    });
+    scan();
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  document.addEventListener('load', scan, true);
+  window.addEventListener('load', scan);
 })();

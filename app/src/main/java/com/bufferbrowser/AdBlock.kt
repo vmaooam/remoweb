@@ -11,6 +11,17 @@ object AdBlock {
         "hilltopads.net", "adsterra.com", "mgid.com",
     )
 
+    /** 막은 그림 대신 주는 1x1 투명 GIF. */
+    val PIXEL: ByteArray = java.util.Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+
+    /** 광고 그림을 기억할 때 쓰는 이름. 그림 파일이면 주소 뒤에 매번 바뀌는 값은 뺀다. */
+    fun imageKey(url: String): String {
+        val clean = url.substringBefore('#').substringBefore('?')
+        return if (IMAGE.containsMatchIn(clean)) clean else url.substringBefore('#')
+    }
+
+    private val IMAGE = Regex("\\.(gif|jpe?g|png|webp|avif|bmp|svg)$", RegexOption.IGNORE_CASE)
+
     fun blocks(url: String): Boolean {
         val uri = runCatching { URI(url.substringBefore('?').substringBefore('#')) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false

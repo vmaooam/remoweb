@@ -55,6 +55,8 @@ class BrowserActivity : Activity() {
     private var recovered = false
     @Volatile private var adblock = true
     private var adblockHandler: ScriptHandler? = null
+    /** 광고로 판정했던 그림들. 이 TV에만 저장한다. */
+    @Volatile private var adImages: Set<String> = emptySet()
     private var colorHandler: ScriptHandler? = null
     private var colorHintUntil = 0L
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
@@ -88,6 +90,7 @@ class BrowserActivity : Activity() {
         }
         pinText = TextView(this).apply { textSize = 14f; setPadding(24, 0, 24, 0) }
         adblock = prefs.getBoolean("adblock", true)
+        adImages = prefs.getString("adImages", null)?.lines()?.toSet().orEmpty()
         bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(0xFFEEEEEE.toInt())
@@ -99,7 +102,9 @@ class BrowserActivity : Activity() {
                 label()
                 setOnClickListener {
                     adblock = !adblock
-                    prefs.edit().putBoolean("adblock", adblock).apply()
+                    // 잘못 막은 그림이 있을 수 있으니 끄면 기억한 광고도 잊는다.
+                    if (!adblock) adImages = emptySet()
+                    prefs.edit().putBoolean("adblock", adblock).putString("adImages", adImages.joinToString("\n")).apply()
                     label()
                     applyAdblock()
                     web.reload()
@@ -128,6 +133,9 @@ class BrowserActivity : Activity() {
         // 다른 사이트의 iframe에 든 영상도 조작하려면 모든 프레임에 넣어야 한다.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, videoKeys, setOf("*"))
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "tvAds", setOf("*")) { _, message, _, _, _ -> message.data?.let(::rememberAd) }
         }
         applyAdblock()
         applyColor()
@@ -175,6 +183,14 @@ class BrowserActivity : Activity() {
         if (adblock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             adblockHandler = WebViewCompat.addDocumentStartJavaScript(web, adblockJs, setOf("*"))
         }
+    }
+
+    private fun rememberAd(url: String) {
+        val key = AdBlock.imageKey(url)
+        if (!adblock || key in adImages || key.length > 500 || '\n' in key) return
+        adImages = (adImages + key).toList().takeLast(500).toSet()
+        prefs.edit().putString("adImages", adImages.joinToString("\n")).apply()
+        log("광고 그림 기억 ${EventLog.short(url)}")
     }
 
     private fun applyColor() {
@@ -394,6 +410,7 @@ class BrowserActivity : Activity() {
 
     override fun onStop() {
         web.removeCallbacks(sample)
+        web.removeCallbacks(recovery) // 앱을 나간 뒤에 영상이 저절로 뜨지 않게
         registration?.let { runCatching { nsd.unregisterService(it) } }
         server?.stop()
         super.onStop()
@@ -425,6 +442,9 @@ class BrowserActivity : Activity() {
             }
             if (adblock && AdBlock.blocks(request.url.toString())) {
                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            }
+            if (adblock && request.requestHeaders["Accept"].orEmpty().startsWith("image/") && AdBlock.imageKey(request.url.toString()) in adImages) {
+                return WebResourceResponse("image/gif", null, ByteArrayInputStream(AdBlock.PIXEL))
             }
             if (detector.onRequest(request.url.toString(), request.requestHeaders)) {
                 log("영상 찾음 ${EventLog.short(request.url.toString())}")
