@@ -12,7 +12,7 @@ object ColorBoost {
     private val LEVELS = listOf(
         Level("원본", 1f, 1f, 1f),
         Level("진하게", 1.08f, 1.15f, 0.96f),
-        Level("더 진하게", 1.15f, 1.3f, 0.93f),
+        Level("더 진하게", 1.1f, 1.22f, 0.95f),
     )
 
     private fun prefs(context: Context) = context.getSharedPreferences("tv", Context.MODE_PRIVATE)
@@ -21,13 +21,19 @@ object ColorBoost {
     fun next(context: Context) = set(context, (level(context) + 1) % LEVELS.size)
     fun label(context: Context) = "색감 ${LEVELS[level(context)].label}"
 
-    /** 웹페이지 영상용. */
+    /** 웹페이지 영상용. 이미 열린 페이지에서 다시 실행하면 새로고침 없이 바뀌고, 안쪽 iframe에도 전달한다. */
     fun js(level: Int): String {
-        val l = LEVELS[level]
-        val css = "video{filter:contrast(${l.contrast}) saturate(${l.saturation}) brightness(${l.brightness})!important}"
-        return """(function(){if(window.__tvColor)return;window.__tvColor=1;function add(){var s=document.createElement('style');
-s.textContent='$css';(document.head||document.documentElement).appendChild(s)}
-if(document.documentElement)add();else document.addEventListener('DOMContentLoaded',add)})();"""
+        val filters = LEVELS.joinToString(",") {
+            if (it.label == "원본") "''" else "'contrast(${it.contrast}) saturate(${it.saturation}) brightness(${it.brightness})'"
+        }
+        return """(function(){if(!window.__tvColor){var F=[$filters],now=0,s=document.createElement('style');
+function draw(){s.textContent=F[now]?'video{filter:'+F[now]+'!important}':'';
+var r=document.head||document.documentElement;if(r&&!s.isConnected)r.appendChild(s)}
+window.__tvColor=function(n){if(!(n in F))return;now=n;draw();
+for(var i=0;i<window.frames.length;i++)window.frames[i].postMessage({__tvColor:n},'*')};
+document.addEventListener('DOMContentLoaded',draw);
+window.addEventListener('message',function(e){if(e.data&&e.data.__tvColor!==undefined&&e.source===window.parent&&window!==window.parent)window.__tvColor(e.data.__tvColor)})}
+window.__tvColor($level)})();"""
     }
 
     /** CSS 필터와 같은 순서(대비 → 채도 → 밝기)를 합친 4x4 행렬. OpenGL처럼 열 우선이다. */

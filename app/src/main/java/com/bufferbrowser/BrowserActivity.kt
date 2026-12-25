@@ -8,6 +8,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
@@ -55,6 +56,7 @@ class BrowserActivity : Activity() {
     @Volatile private var adblock = true
     private var adblockHandler: ScriptHandler? = null
     private var colorHandler: ScriptHandler? = null
+    private var colorHintUntil = 0L
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
     private var server: PageServer? = null
     private val prefs by lazy { getSharedPreferences("tv", MODE_PRIVATE) }
@@ -108,7 +110,6 @@ class BrowserActivity : Activity() {
                 setOnClickListener {
                     ColorBoost.next(context)
                     applyColor()
-                    web.reload()
                 }
                 colorButton = this
             })
@@ -179,10 +180,11 @@ class BrowserActivity : Activity() {
     private fun applyColor() {
         colorHandler?.remove()
         colorHandler = null
-        val level = ColorBoost.level(this)
+        val js = ColorBoost.js(ColorBoost.level(this))
         colorButton.text = ColorBoost.label(this)
-        if (level > 0 && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            colorHandler = WebViewCompat.addDocumentStartJavaScript(web, ColorBoost.js(level), setOf("*"))
+        web.evaluateJavascript(js, null)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            colorHandler = WebViewCompat.addDocumentStartJavaScript(web, js, setOf("*"))
         }
     }
 
@@ -283,7 +285,7 @@ class BrowserActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // 주소를 입력하는 동안에는 방향키를 TV 키보드가 쓴다.
         if (!address.hasFocus()) {
-            // 전체화면에서는 영상 조작이 기본이고, 위아래 키로 커서를 부른 동안에만 마우스가 된다.
+            // 전체화면에서는 영상 조작이 기본이고, 위 키로 커서를 부른 동안에만 마우스가 된다.
             if (fullscreen != null && cursor.visibility != View.VISIBLE && videoKey(event)) return true
             if (cursor.onKey(event)) return true
             if (event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && detector.items().isNotEmpty()) {
@@ -294,7 +296,23 @@ class BrowserActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** 처음 누르면 지금 색감만 보이고, 안내가 떠 있을 때 누르면 바꾼다. */
+    private fun colorKey(event: KeyEvent) {
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < colorHintUntil) {
+            ColorBoost.next(this)
+            applyColor()
+        }
+        colorHintUntil = now + 4_000
+        showHint("${ColorBoost.label(this)}    ▼ 누르면 바뀜", 4_000)
+    }
+
     private fun videoKey(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            colorKey(event)
+            return true
+        }
         val (command, label) = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> "-10" to "◀◀ 10초"
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "10" to "10초 ▶▶"
@@ -392,8 +410,7 @@ class BrowserActivity : Activity() {
             address.setText(url)
             // 구형 WebView는 문서 시작 스크립트를 지원하지 않는다.
             if (adblock && adblockHandler == null) view.evaluateJavascript(adblockJs, null)
-            val color = ColorBoost.level(this@BrowserActivity)
-            if (color > 0 && colorHandler == null) view.evaluateJavascript(ColorBoost.js(color), null)
+            if (colorHandler == null) view.evaluateJavascript(ColorBoost.js(ColorBoost.level(this@BrowserActivity)), null)
             log("페이지 ${EventLog.short(url)} · ${EventLog.ram(this@BrowserActivity)}")
         }
 
@@ -441,11 +458,12 @@ class BrowserActivity : Activity() {
             page.addView(view, -1, -1)
             view.setBackgroundColor(0xFF000000.toInt())
             cursor.sleep()
-            showHint("◀ ▶ 10초 이동    확인 재생/정지    ▲ ▼ 마우스", 4_000)
+            showHint("◀ ▶ 10초 이동    확인 재생/정지    ▲ 마우스    ▼ 색감", 4_000)
             showPlayButton()
         }
 
         override fun onHideCustomView() {
+            log("전체화면 끝")
             fullscreen?.let(page::removeView)
             fullscreen = null
             fullscreenCallback = null

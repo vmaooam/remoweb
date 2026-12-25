@@ -30,8 +30,29 @@
     var all = find(document, 'VIDEO').filter(area);
     var el = largest(all.filter(function (v) { return !v.paused; })) || largest(all) ||
       largest(find(document, 'IFRAME').filter(function (f) { return area(f) > innerWidth * innerHeight / 5; }));
-    if (el) el.requestFullscreen();
+    if (el) box(el).requestFullscreen();
   };
+
+  // 영상 자체가 아니라 감싼 상자를 키운다. 사이트가 끊긴 영상을 새로 만들어 끼워도 전체화면이 풀리지 않고,
+  // 영상만 키우면 무시되는 색감 필터도 적용된다.
+  function box(el) {
+    var b = el.parentElement;
+    if (!b || b === document.body || el.getRootNode() !== document) return el;
+    for (var p = b.parentElement; p && p !== document.body && area(p) <= area(el) * 1.1; p = p.parentElement) b = p;
+    document.querySelectorAll('[data-tvfs]').forEach(function (e) { e.removeAttribute('data-tvfs'); });
+    for (var m = el.parentElement; m !== b; m = m.parentElement) m.setAttribute('data-tvfs', 'in');
+    b.setAttribute('data-tvfs', el.tagName);
+    if (!document.getElementById('__tvfs')) {
+      var s = document.createElement('style');
+      s.id = '__tvfs';
+      s.textContent = '[data-tvfs]:fullscreen{background:#000!important;padding:0!important}' +
+        '[data-tvfs]:fullscreen [data-tvfs=in]{transform:none!important;filter:none!important;contain:none!important}' +
+        '[data-tvfs=VIDEO]:fullscreen video,[data-tvfs=IFRAME]:fullscreen iframe{position:fixed!important;top:0!important;left:0!important;' +
+        'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;object-fit:contain!important}';
+      document.head.appendChild(s);
+    }
+    return b;
+  }
 
   window.addEventListener('message', function (e) {
     if (e.data && e.data.__tvVideo && e.source === window.parent && window !== window.parent) window.__tvVideo(e.data.__tvVideo);
