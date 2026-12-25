@@ -41,6 +41,7 @@ class BrowserActivity : Activity() {
     private lateinit var bar: View
     private lateinit var address: EditText
     private lateinit var pinText: TextView
+    private lateinit var colorButton: Button
     private lateinit var playButton: Button
     private lateinit var cursor: CursorView
     private lateinit var hint: TextView
@@ -53,6 +54,7 @@ class BrowserActivity : Activity() {
     private var recovered = false
     @Volatile private var adblock = true
     private var adblockHandler: ScriptHandler? = null
+    private var colorHandler: ScriptHandler? = null
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
     private var server: PageServer? = null
     private val prefs by lazy { getSharedPreferences("tv", MODE_PRIVATE) }
@@ -101,6 +103,15 @@ class BrowserActivity : Activity() {
                     web.reload()
                 }
             })
+            addView(Button(context).apply {
+                text = ColorBoost.label(context)
+                setOnClickListener {
+                    ColorBoost.next(context)
+                    applyColor()
+                    web.reload()
+                }
+                colorButton = this
+            })
             addView(pinText)
         }
         web = WebView(this).apply {
@@ -118,6 +129,7 @@ class BrowserActivity : Activity() {
             WebViewCompat.addDocumentStartJavaScript(web, videoKeys, setOf("*"))
         }
         applyAdblock()
+        applyColor()
         playButton = Button(this).apply {
             text = "▶ TV 플레이어로 보기"
             textSize = 20f
@@ -164,6 +176,16 @@ class BrowserActivity : Activity() {
         }
     }
 
+    private fun applyColor() {
+        colorHandler?.remove()
+        colorHandler = null
+        val level = ColorBoost.level(this)
+        colorButton.text = ColorBoost.label(this)
+        if (level > 0 && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            colorHandler = WebViewCompat.addDocumentStartJavaScript(web, ColorBoost.js(level), setOf("*"))
+        }
+    }
+
     private fun paired() = prefs.getStringSet("tokens", emptySet())!!.isNotEmpty()
 
     private fun open(text: String) {
@@ -196,6 +218,7 @@ class BrowserActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        applyColor() // 플레이어에서 색감을 바꿨을 수 있다.
         if (resultCode != PlayerActivity.RESULT_FAILED || data == null) {
             recovered = false
             return
@@ -369,6 +392,8 @@ class BrowserActivity : Activity() {
             address.setText(url)
             // 구형 WebView는 문서 시작 스크립트를 지원하지 않는다.
             if (adblock && adblockHandler == null) view.evaluateJavascript(adblockJs, null)
+            val color = ColorBoost.level(this@BrowserActivity)
+            if (color > 0 && colorHandler == null) view.evaluateJavascript(ColorBoost.js(color), null)
             log("페이지 ${EventLog.short(url)} · ${EventLog.ram(this@BrowserActivity)}")
         }
 

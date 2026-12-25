@@ -50,6 +50,17 @@ class CoreTest {
         assertFalse(AdBlock.blocks("https://a.com/banner/movie.m3u8"))
     }
 
+    @Test fun colorMatrix() {
+        fun apply(level: Int, r: Float, g: Float, b: Float) = ColorBoost.matrix(level).let { m ->
+            (0..2).map { m[it] * r + m[4 + it] * g + m[8 + it] * b + m[12 + it] }
+        }
+        assertEquals(listOf(0.2f, 0.5f, 0.7f), apply(0, 0.2f, 0.5f, 0.7f))
+        val gray = apply(1, 0.5f, 0.5f, 0.5f)
+        gray.forEach { assertEquals(0.48f, it, 0.001f) } // 회색에는 색이 끼지 않는다
+        val (r, _, b) = apply(2, 0.7f, 0.5f, 0.3f)
+        assertTrue(r - b > 0.4f)
+    }
+
     @Test fun addressBar() {
         assertEquals("https://naver.com", BrowserActivity.toUrl("naver.com"))
         assertEquals("http://a.b/c", BrowserActivity.toUrl("http://a.b/c"))
