@@ -65,4 +65,4 @@ JDK 17, Android SDK 36, Gradle 8.14.
 
     gradle testDebugUnitTest assembleDebug
 
-설치된 앱에 덮어 설치하려면 같은 서명 키(`~/.android/debug.keystore`)가 필요하다. 키는 저장소에 넣지 않는다.
+설치된 앱에 덮어 설치하려면 같은 서명 키(`~/.android/debug.keystore`)가 필요하다. 키는 이 저장소에 넣지 않고, 관리자의 비공개 저장소 `vmaooam/remoweb-key`에 만드는 방법과 함께 보관한다.
