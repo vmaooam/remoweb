@@ -55,8 +55,8 @@ class CoreTest {
             (0..2).map { m[it] * r + m[4 + it] * g + m[8 + it] * b + m[12 + it] }
         }
         assertEquals(listOf(0.2f, 0.5f, 0.7f), apply(0, 0.2f, 0.5f, 0.7f))
-        val gray = apply(1, 0.5f, 0.5f, 0.5f)
-        gray.forEach { assertEquals(0.48f, it, 0.001f) } // 회색에는 색이 끼지 않는다
+        // 검정, 회색, 흰색은 그대로다.
+        for (v in listOf(0f, 0.5f, 1f)) apply(1, v, v, v).forEach { assertEquals(v, it, 0.001f) }
         val (r, _, b) = apply(2, 0.7f, 0.5f, 0.3f)
         assertTrue(r - b > 0.4f)
     }
