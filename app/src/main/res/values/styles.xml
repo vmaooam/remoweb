@@ -1,0 +1,4 @@
+<resources>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Tv" parent="android:Theme.Material.Light.NoActionBar.Fullscreen" />
+</resources>

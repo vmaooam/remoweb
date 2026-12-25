@@ -1,0 +1,412 @@
+package com.bufferbrowser
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.net.URLEncoder
+
+/** TV용 브라우저. 영상이 감지되면 "TV 플레이어로 보기" 버튼을 띄운다. */
+class BrowserActivity : Activity() {
+    private lateinit var root: FrameLayout
+    private lateinit var page: FrameLayout
+    private lateinit var web: WebView
+    private lateinit var bar: View
+    private lateinit var address: EditText
+    private lateinit var pinText: TextView
+    private lateinit var playButton: Button
+    private lateinit var cursor: CursorView
+    private lateinit var hint: TextView
+    private val hideHint = Runnable { hint.visibility = View.GONE }
+    private val videoKeys by lazy { assets.open("video_keys.js").bufferedReader().readText() }
+    private var fullscreen: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private val detector = MediaDetector()
+    private var recovery: Runnable? = null
+    private var recovered = false
+    private var server: PageServer? = null
+    private val prefs by lazy { getSharedPreferences("tv", MODE_PRIVATE) }
+    private val nsd by lazy { getSystemService(NsdManager::class.java) }
+
+    private var registration: NsdManager.RegistrationListener? = null
+
+    private class Registration : NsdManager.RegistrationListener {
+        override fun onServiceRegistered(info: NsdServiceInfo) {}
+        override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) {}
+        override fun onServiceUnregistered(info: NsdServiceInfo) {}
+        override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {}
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        address = EditText(this).apply {
+            hint = "주소 또는 검색어"
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, _, _ ->
+                open(text.toString())
+                true
+            }
+        }
+        pinText = TextView(this).apply { textSize = 14f; setPadding(24, 0, 24, 0) }
+        bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFFEEEEEE.toInt())
+            addView(Button(context).apply { text = "◀"; setOnClickListener { if (web.canGoBack()) web.goBack() } })
+            addView(Button(context).apply { text = "⟳"; setOnClickListener { web.reload() } })
+            addView(address, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(pinText)
+        }
+        web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = false
+            webViewClient = Client()
+            webChromeClient = Chrome()
+        }
+        // 다른 사이트의 iframe에 든 영상도 조작하려면 모든 프레임에 넣어야 한다.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(web, videoKeys, setOf("*"))
+        }
+        playButton = Button(this).apply {
+            text = "▶ TV 플레이어로 보기"
+            textSize = 20f
+            visibility = View.GONE
+            setOnClickListener { play() }
+        }
+        page = FrameLayout(this).apply {
+            addView(web, -1, -1)
+            addView(bar, -1, -2)
+            addView(playButton, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 48, 48) })
+        }
+        cursor = CursorView(this, page, { dx, dy ->
+            if (web.canScrollHorizontally(dx)) web.scrollBy(dx * 80, 0)
+            if (web.canScrollVertically(dy)) web.scrollBy(0, dy * 80)
+        }, { y ->
+            // 커서가 맨 위에 닿으면 주소줄을 보이고, 주소줄을 벗어나면 숨긴다.
+            if (y <= 0f) bar.visibility = View.VISIBLE
+            else if (y > bar.height && paired()) bar.visibility = View.GONE
+        }, ::videoFullscreen)
+        hint = TextView(this).apply {
+            textSize = 20f
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xB0000000.toInt())
+            setPadding(32, 16, 32, 16)
+            visibility = View.GONE
+        }
+        root = FrameLayout(this).apply {
+            addView(page, -1, -1)
+            addView(cursor, -1, -1)
+            addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 64 })
+        }
+        setContentView(root)
+        EventLog.add(this, "앱 시작 ${BuildConfig.VERSION_NAME} · ${Build.MODEL} Android ${Build.VERSION.RELEASE} · WebView ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName} · ${EventLog.ram(this)}")
+        open(prefs.getString("last", null) ?: SAMPLE)
+        // 연결 번호가 주소줄에 있으므로 태블릿을 연결하기 전에는 보이게 둔다.
+        if (!paired()) bar.visibility = View.VISIBLE
+    }
+
+    private fun paired() = prefs.getStringSet("tokens", emptySet())!!.isNotEmpty()
+
+    private fun open(text: String) {
+        web.removeCallbacks(recovery)
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
+        address.clearFocus()
+        web.requestFocus()
+        bar.visibility = View.GONE
+        web.loadUrl(toUrl(text.trim()))
+    }
+
+    private fun showPlayButton() {
+        val show = fullscreen == null && detector.items().isNotEmpty()
+        playButton.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun play() {
+        web.removeCallbacks(recovery)
+        web.evaluateJavascript(PAUSE, null)
+        val items = detector.items()
+        if (items.size <= 1) {
+            items.firstOrNull()?.let { PlayerActivity.open(this, web.url.orEmpty(), it) }
+            return
+        }
+        AlertDialog.Builder(this).setTitle("어떤 영상을 볼까요?")
+            .setItems(items.map { it.url.substringBefore('?').takeLast(70) }.toTypedArray()) { _, i -> PlayerActivity.open(this, web.url.orEmpty(), items[i]) }
+            .show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != PlayerActivity.RESULT_FAILED || data == null) {
+            recovered = false
+            return
+        }
+        val reason = data.getStringExtra("reason").orEmpty()
+        // 새로 받은 주소로도 재생하지 못했으면 되풀이하지 않는다.
+        if (recovered && !data.getBooleanExtra("played", false)) return showFailure(reason)
+        recovered = true
+        recover(data.getStringExtra("url").orEmpty(), data.getLongExtra("position", 0), reason)
+    }
+
+    /** 영상 주소가 만료됐을 때: 페이지를 새로 열어 같은 영상을 찾고 보던 곳부터 잇는다. */
+    private fun recover(oldUrl: String, position: Long, reason: String) {
+        showHint("영상이 끊겨 주소를 새로 받는 중… ($reason)", 45_000)
+        web.reload()
+        web.removeCallbacks(recovery)
+        var seconds = 0
+        val check = object : Runnable {
+            override fun run() {
+                seconds++
+                val items = detector.items()
+                val found = items.firstOrNull { MediaDetector.sameVideo(it.url, oldUrl) }
+                    ?: items.singleOrNull()?.takeIf { seconds >= 10 }
+                when {
+                    found != null -> {
+                        hint.visibility = View.GONE
+                        web.evaluateJavascript(PAUSE, null)
+                        PlayerActivity.open(this@BrowserActivity, web.url.orEmpty(), found, position)
+                    }
+                    seconds >= 40 -> showFailure(reason)
+                    else -> {
+                        // 재생을 눌러야 주소가 나오는 사이트를 위해 한 번 재생해 본다.
+                        if (seconds == 12) web.evaluateJavascript("$videoKeys;__tvVideo('toggle')", null)
+                        web.postDelayed(this, 1_000)
+                    }
+                }
+            }
+        }
+        recovery = check
+        // 새 페이지 요청이 나가면서 이전 목록이 지워질 시간을 준다.
+        detector.clear()
+        web.postDelayed(check, 1_000)
+    }
+
+    private val sample = object : Runnable {
+        override fun run() {
+            log(EventLog.ram(this@BrowserActivity) + if (fullscreen != null) " · 전체화면" else "")
+            web.postDelayed(this, SAMPLE_MS)
+        }
+    }
+
+    private fun log(text: String) = EventLog.add(this, "[웹] $text")
+
+    private fun showFailure(reason: String) {
+        recovered = false
+        hint.visibility = View.GONE
+        AlertDialog.Builder(this).setTitle("영상을 재생하지 못했습니다")
+            .setMessage("오류: $reason\n\n태블릿에서 페이지를 다시 보내 주세요.")
+            .setPositiveButton("확인", null).show()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // 주소를 입력하는 동안에는 방향키를 TV 키보드가 쓴다.
+        if (!address.hasFocus()) {
+            // 전체화면에서는 영상 조작이 기본이고, 위아래 키로 커서를 부른 동안에만 마우스가 된다.
+            if (fullscreen != null && cursor.visibility != View.VISIBLE && videoKey(event)) return true
+            if (cursor.onKey(event)) return true
+            if (event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && detector.items().isNotEmpty()) {
+                if (event.action == KeyEvent.ACTION_UP) play()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun videoKey(event: KeyEvent): Boolean {
+        val (command, label) = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> "-10" to "◀◀ 10초"
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "10" to "10초 ▶▶"
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "'toggle'" to "재생 / 일시정지"
+            else -> return false
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || command != "'toggle'")) {
+            web.evaluateJavascript("$videoKeys;__tvVideo($command)", null)
+            showHint(label, 1_000)
+        }
+        return true
+    }
+
+    private fun videoFullscreen() {
+        if (fullscreen != null) return
+        // 웹은 사용자가 방금 키를 눌렀을 때만 전체화면을 허용하므로, 페이지에 영향 없는 키를 먼저 보낸다.
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            web.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_INSERT))
+        }
+        web.postDelayed({ web.evaluateJavascript("$videoKeys;__tvFullscreen()", null) }, 100)
+    }
+
+    private fun showHint(text: String, ms: Long) {
+        hint.text = text
+        hint.visibility = View.VISIBLE
+        hint.removeCallbacks(hideHint)
+        hint.postDelayed(hideHint, ms)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            fullscreen != null -> fullscreenCallback?.onCustomViewHidden()
+            address.hasFocus() -> { address.clearFocus(); web.requestFocus() }
+            web.canGoBack() -> web.goBack()
+            else -> super.onBackPressed()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web.onResume()
+    }
+
+    override fun onPause() {
+        web.onPause()
+        super.onPause()
+    }
+
+    // 화면이 보이는 동안에만 태블릿이 보내는 주소를 받는다.
+    override fun onStart() {
+        super.onStart()
+        Updater.check(this)
+        web.postDelayed(sample, SAMPLE_MS)
+        val store = object : PageServer.TokenStore {
+            override fun all() = prefs.getStringSet("tokens", emptySet())!!
+            override fun add(token: String) = prefs.edit().putStringSet("tokens", all() + token).apply()
+        }
+        val s = PageServer(
+            store,
+            onPin = { runOnUiThread { pinText.text = "연결 번호 $it" } },
+            onOpen = { runOnUiThread { open(it) } },
+            onLog = { EventLog.read(this) },
+        )
+        s.start()
+        server = s
+        // 등록 해제가 끝나기 전에 같은 객체를 다시 쓰면 예외가 나므로 매번 새로 만든다.
+        val r = Registration()
+        registration = r
+        nsd.registerService(
+            NsdServiceInfo().apply {
+                serviceName = "TV 브라우저 (${Build.MODEL})"
+                serviceType = PageServer.SERVICE_TYPE
+                port = s.port
+            },
+            NsdManager.PROTOCOL_DNS_SD, r,
+        )
+    }
+
+    override fun onStop() {
+        web.removeCallbacks(sample)
+        registration?.let { runCatching { nsd.unregisterService(it) } }
+        server?.stop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        web.removeCallbacks(recovery)
+        web.destroy()
+        super.onDestroy()
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            address.setText(url)
+            log("페이지 ${EventLog.short(url)} · ${EventLog.ram(this@BrowserActivity)}")
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            prefs.edit().putString("last", url).apply()
+        }
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (request.isForMainFrame) {
+                detector.clear()
+                runOnUiThread { showPlayButton() }
+            }
+            if (detector.onRequest(request.url.toString(), request.requestHeaders)) {
+                log("영상 찾음 ${EventLog.short(request.url.toString())}")
+                runOnUiThread { showPlayButton() }
+            }
+            return null
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) =
+            log("HTTP ${response.statusCode} ${EventLog.short(request.url.toString())}")
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
+            log("${error.description} ${EventLog.short(request.url.toString())}")
+
+        // 메모리 부족 등으로 웹 엔진이 죽으면 앱까지 꺼지지 않게 화면을 다시 만든다.
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            log("웹 엔진 종료 crash=${detail.didCrash()} · ${EventLog.ram(this@BrowserActivity)}")
+            recreate()
+            return true
+        }
+
+        // intent:// 같은 앱 실행 주소는 열지 않는다.
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+            request.url.scheme != "http" && request.url.scheme != "https"
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            fullscreen = view
+            fullscreenCallback = callback
+            page.addView(view, -1, -1)
+            view.setBackgroundColor(0xFF000000.toInt())
+            cursor.sleep()
+            showHint("◀ ▶ 10초 이동    확인 재생/정지    ▲ ▼ 마우스", 4_000)
+            showPlayButton()
+        }
+
+        override fun onHideCustomView() {
+            fullscreen?.let(page::removeView)
+            fullscreen = null
+            fullscreenCallback = null
+            cursor.wake()
+            showPlayButton()
+        }
+    }
+
+    companion object {
+        private const val SAMPLE_MS = 300_000L
+        private const val PAUSE = "document.querySelectorAll('video,audio').forEach(v => v.pause())"
+        const val SAMPLE = "https://www.visualon.com/index.php/html5-player-chromecast-demo/"
+
+        fun toUrl(text: String) = when {
+            text.startsWith("http://") || text.startsWith("https://") -> text
+            ' ' !in text && '.' in text -> "https://$text"
+            else -> "https://www.google.com/search?q=" + URLEncoder.encode(text, "UTF-8")
+        }
+    }
+}
