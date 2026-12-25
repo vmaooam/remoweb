@@ -1,4 +1,4 @@
-# TV 브라우저
+# 리모웹
 
 태블릿에서 보던 웹페이지를 TV로 보내, **TV가 영상을 직접 받아** 재생하는 Android TV 앱.
 
@@ -37,7 +37,7 @@
 
 ## 설치
 
-[release 브랜치](https://github.com/vmaooam/tv-buffer-player/tree/release)의 최신 APK를 TV와 태블릿에 설치한다. 이후에는 앱이 새 버전을 알려 준다.
+[release 브랜치](https://github.com/vmaooam/remoweb/tree/release)의 최신 APK를 TV와 태블릿에 설치한다. 이후에는 앱이 새 버전을 알려 준다.
 
 ## 영상이 멈출 때
 

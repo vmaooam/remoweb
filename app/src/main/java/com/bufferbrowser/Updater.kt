@@ -15,7 +15,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 새 버전 확인과 설치. 서버에는 version.json {"code":5,"name":"0.5","apk":"tv-browser-0.5.apk","notes":"..."}과 APK를 둔다.
+ * 새 버전 확인과 설치. 서버에는 version.json {"code":5,"name":"0.5","apk":"remoweb-0.5.apk","notes":"..."}과 APK를 둔다.
  * 서명이 다른 APK와 낮은 버전은 안드로이드가 거부한다.
  */
 object Updater {

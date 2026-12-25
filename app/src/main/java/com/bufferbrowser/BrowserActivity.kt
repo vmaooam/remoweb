@@ -317,7 +317,7 @@ class BrowserActivity : Activity() {
         registration = r
         nsd.registerService(
             NsdServiceInfo().apply {
-                serviceName = "TV 브라우저 (${Build.MODEL})"
+                serviceName = "리모웹 (${Build.MODEL})"
                 serviceType = PageServer.SERVICE_TYPE
                 port = s.port
             },

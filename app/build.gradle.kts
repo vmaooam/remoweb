@@ -10,9 +10,9 @@ android {
         minSdk = 26
         targetSdk = 35
         // 시험할 때만 -PverCode, -PupdateUrl로 바꾼다.
-        versionCode = (findProperty("verCode") as String?)?.toInt() ?: 4
+        versionCode = (findProperty("verCode") as String?)?.toInt() ?: 5
         versionName = "0.$versionCode"
-        val updateUrl = findProperty("updateUrl") ?: "https://raw.githubusercontent.com/vmaooam/tv-buffer-player/release/"
+        val updateUrl = findProperty("updateUrl") ?: "https://raw.githubusercontent.com/vmaooam/remoweb/release/"
         buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
     }
     buildFeatures.buildConfig = true
