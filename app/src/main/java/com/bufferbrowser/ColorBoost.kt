@@ -12,16 +12,18 @@ object ColorBoost {
 
     private val LEVELS = listOf(
         Level("원본", 1f, 1f),
+        Level("조금 진하게", 1.05f, 1.075f),
         Level("진하게", 1.1f, 1.15f),
+        Level("꽤 진하게", 1.12f, 1.185f),
         Level("더 진하게", 1.14f, 1.22f),
     )
 
     private fun prefs(context: Context) = context.getSharedPreferences("tv", Context.MODE_PRIVATE)
-    // 0.14에서 보정과 기본값이 바뀌어, 예전에 고른 값("color")은 쓰지 않고 새 기본값에서 시작한다.
-    fun level(context: Context) = prefs(context).getInt("colorLevel", 1)
-    fun set(context: Context, level: Int) = prefs(context).edit().putInt("colorLevel", level).apply()
+    // 0.16에서 5단계로 늘리며 기본값이 바뀌어, 예전에 고른 값("colorLevel")은 쓰지 않는다.
+    fun level(context: Context) = prefs(context).getInt("colorStep", 1)
+    fun set(context: Context, level: Int) = prefs(context).edit().putInt("colorStep", level).apply()
     fun next(context: Context) = set(context, (level(context) + 1) % LEVELS.size)
-    fun label(context: Context) = "색감 ${LEVELS[level(context)].label}"
+    fun label(context: Context) = level(context).let { "색감 $it ${LEVELS[it].label}" }
 
     /** 웹페이지 영상용. 이미 열린 페이지에서 다시 실행하면 새로고침 없이 바뀌고, 안쪽 iframe에도 전달한다. */
     fun js(level: Int): String {
