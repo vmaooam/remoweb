@@ -28,7 +28,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -62,10 +61,8 @@ class BrowserActivity : Activity() {
     private var colorHintUntil = 0L
     private var fullscreenEndedAt = -10_000L
     private var fullscreenAskedAt = 0L
-    private var pageUrl = ""
-    private val positions by lazy { Positions(this) }
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
-    private val resumeJs by lazy { assets.open("resume.js").bufferedReader().readText() }
+    private val playingJs by lazy { assets.open("playing.js").bufferedReader().readText() }
     private var server: PageServer? = null
     private val prefs by lazy { getSharedPreferences("tv", MODE_PRIVATE) }
     private val nsd by lazy { getSystemService(NsdManager::class.java) }
@@ -142,9 +139,10 @@ class BrowserActivity : Activity() {
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "tvAds", setOf("*")) { _, message, _, _, _ -> message.data?.let(::rememberAd) }
-            WebViewCompat.addWebMessageListener(web, "tvPos", setOf("*")) { _, message, _, _, reply -> message.data?.let { position(it, reply) } }
+            keepScreenOn()
+            WebViewCompat.addWebMessageListener(web, "tvPlaying", setOf("*")) { _, _, _, _, _ -> keepScreenOn() }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                WebViewCompat.addDocumentStartJavaScript(web, resumeJs, setOf("*"))
+                WebViewCompat.addDocumentStartJavaScript(web, playingJs, setOf("*"))
             }
         }
         applyAdblock()
@@ -203,16 +201,16 @@ class BrowserActivity : Activity() {
         log("광고 그림 기억 ${EventLog.short(url)}")
     }
 
-    /** 페이지가 보내는 "위치 길이"는 저장하고, "? 길이"에는 보던 위치를 답한다. */
-    private fun position(message: String, reply: JavaScriptReplyProxy) {
-        val duration = message.substringAfter(' ').toDoubleOrNull() ?: return
-        if (message.startsWith("?")) {
-            val seconds = positions.find(pageUrl, duration)
-            log(if (seconds > 0) "이어보기 ${seconds.toInt()}초" else "위치 기억 시작")
-            reply.postMessage(seconds.toString())
-        } else {
-            message.substringBefore(' ').toDoubleOrNull()?.let { positions.save(pageUrl, it, duration) }
-        }
+    /** 영상이 재생되는 동안만 화면을 켜 두고, 멈추거나 끝난 지 한참 지나면 TV의 절전 설정에 맡긴다. */
+    private val allowSleep = Runnable {
+        log("영상 없음 · 화면 꺼짐 허용")
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun keepScreenOn() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        web.removeCallbacks(allowSleep)
+        web.postDelayed(allowSleep, SLEEP_MS)
     }
 
     private fun applyColor() {
@@ -473,6 +471,7 @@ class BrowserActivity : Activity() {
 
     override fun onDestroy() {
         web.removeCallbacks(recovery)
+        web.removeCallbacks(allowSleep)
         web.destroy()
         super.onDestroy()
     }
@@ -480,10 +479,9 @@ class BrowserActivity : Activity() {
     private inner class Client : WebViewClient() {
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
             address.setText(url)
-            pageUrl = url
             // 구형 WebView는 문서 시작 스크립트를 지원하지 않는다.
             if (adblock && adblockHandler == null) view.evaluateJavascript(adblockJs, null)
-            if (colorHandler == null) view.evaluateJavascript(resumeJs, null)
+            if (colorHandler == null) view.evaluateJavascript(playingJs, null)
             if (colorHandler == null) view.evaluateJavascript(ColorBoost.js(ColorBoost.level(this@BrowserActivity)), null)
             log("페이지 ${EventLog.short(url)} · ${EventLog.ram(this@BrowserActivity)}")
         }
@@ -560,6 +558,7 @@ class BrowserActivity : Activity() {
 
     companion object {
         private const val SAMPLE_MS = 300_000L
+        private const val SLEEP_MS = 15 * 60_000L
         /** 화면을 다시 만들어도 남아 있어야 한다. */
         private var restoreFullscreen = false
         private const val PAUSE = "document.querySelectorAll('video,audio').forEach(v => v.pause())"
