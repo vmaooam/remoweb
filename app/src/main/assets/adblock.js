@@ -24,6 +24,15 @@
     } catch (e) { return false; }
   }
 
+  // 본편 앞의 짧은 영상 광고. 본편과 같은 서버에서 오므로 막지 않고 끝으로 넘겨 본편이 이어지게 한다.
+  // 다른 사이트의 짧은 영상을 건너뛰지 않게 이 플레이어에서만 한다.
+  if (/(^|\.)bunny-[a-z]+\.[a-z]+$/.test(location.hostname)) document.addEventListener('playing', function (e) {
+    var v = e.target, tries = v.__tvSkip && v.__tvSkip.src === v.currentSrc ? v.__tvSkip.n : 0;
+    if (!(v.duration > 1 && v.duration <= 31) || v.currentTime > v.duration - 1 || tries >= 3) return;
+    v.__tvSkip = { src: v.currentSrc, n: tries + 1 };
+    v.currentTime = v.duration - 0.5; // 플레이어가 되돌리면 멈추지 않고 그대로 재생되게 조금 남긴다.
+  }, true);
+
   // 새 창: 같은 사이트만 허용한다. 빈 창을 먼저 열고 주소를 넣는 팝업도 막는다.
   var open = window.open;
   window.open = function (url) {
