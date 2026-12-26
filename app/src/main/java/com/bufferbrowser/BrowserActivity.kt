@@ -33,6 +33,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
+import kotlin.math.abs
 
 /** TV용 브라우저. 영상이 감지되면 "TV 플레이어로 보기" 버튼을 띄운다. */
 class BrowserActivity : Activity() {
@@ -61,6 +62,8 @@ class BrowserActivity : Activity() {
     private var colorHintUntil = 0L
     private var fullscreenEndedAt = -10_000L
     private var fullscreenAskedAt = 0L
+    private var holdSeek = 0
+    private var position: Pair<Double, Double>? = null
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
     private val playingJs by lazy { assets.open("playing.js").bufferedReader().readText() }
     private var server: PageServer? = null
@@ -140,7 +143,11 @@ class BrowserActivity : Activity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "tvAds", setOf("*")) { _, message, _, _, _ -> message.data?.let(::rememberAd) }
             keepScreenOn()
-            WebViewCompat.addWebMessageListener(web, "tvPlaying", setOf("*")) { _, _, _, _, _ -> keepScreenOn() }
+            WebViewCompat.addWebMessageListener(web, "tvPlaying", setOf("*")) { _, message, _, _, _ ->
+                keepScreenOn()
+                val times = message.data.orEmpty().split(' ').mapNotNull { it.toDoubleOrNull() }
+                if (times.size == 2) position = times[0] to times[1]
+            }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addDocumentStartJavaScript(web, playingJs, setOf("*"))
             }
@@ -345,18 +352,47 @@ class BrowserActivity : Activity() {
         showHint("${ColorBoost.label(this)}    ▼ 누르면 바뀜", 4_000)
     }
 
+    /** 좌우를 누르고 있으면 갈 곳만 점점 빠르게 보여주고, 손을 떼면 한 번에 옮긴다. */
+    private fun holdKey(event: KeyEvent, direction: Int): Boolean {
+        if (event.action == KeyEvent.ACTION_UP) {
+            if (holdSeek != 0) web.evaluateJavascript("$videoKeys;__tvVideo($holdSeek)", null)
+            holdSeek = 0
+            return true
+        }
+        if (event.repeatCount == 0) {
+            holdSeek = 0
+            return false // 짧게 누른 것은 10초 이동이다.
+        }
+        if (holdSeek == 0) {
+            position = null
+            web.evaluateJavascript("$videoKeys;__tvVideo('where')", null)
+        }
+        holdSeek = direction * holdSeconds(event.eventTime - event.downTime)
+        val arrow = if (direction < 0) "◀◀" else "▶▶"
+        val (now, end) = position ?: (0.0 to 0.0)
+        val target = if (end > 0) "${clock((now + holdSeek).coerceIn(0.0, end))} / ${clock(end)}" else clock(abs(holdSeek).toDouble())
+        showHint("$arrow  $target", 1_500)
+        return true
+    }
+
     private fun videoKey(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             colorKey(event)
             return true
         }
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> -1
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> 1
+            else -> 0
+        }
+        if (direction != 0 && holdKey(event, direction)) return true
         val (command, label) = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> "-10" to "◀◀ 10초"
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "10" to "10초 ▶▶"
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "'toggle'" to "재생 / 일시정지"
             else -> return false
         }
-        if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || command != "'toggle'")) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             web.evaluateJavascript("$videoKeys;__tvVideo($command)", null)
             showHint(label, 1_000)
         }
@@ -570,4 +606,16 @@ class BrowserActivity : Activity() {
             else -> "https://www.google.com/search?q=" + URLEncoder.encode(text, "UTF-8")
         }
     }
+}
+
+/** 누르고 있은 시간만큼 옮길 초. 3초까지는 1초에 1분, 6초까지는 5분, 그 뒤로는 10분씩 간다. */
+internal fun holdSeconds(heldMs: Long): Int {
+    val s = heldMs / 1000f
+    val seconds = minOf(s, 3f) * 60 + (s - 3).coerceIn(0f, 3f) * 300 + maxOf(s - 6, 0f) * 600
+    return maxOf(seconds.toInt() / 10 * 10, 10)
+}
+
+internal fun clock(seconds: Double): String {
+    val t = seconds.toInt()
+    return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%d:%02d".format(t / 60, t % 60)
 }

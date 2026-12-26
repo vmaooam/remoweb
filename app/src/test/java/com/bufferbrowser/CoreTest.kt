@@ -126,4 +126,9 @@ class CoreTest {
         }
         s.stop()
     }
+
+    @Test fun holdSeek() {
+        assertEquals(listOf(30, 180, 1080, 3480), listOf(500L, 3000L, 6000L, 10_000L).map(::holdSeconds))
+        assertEquals(listOf("0:05", "12:30", "1:02:03"), listOf(5.0, 750.0, 3723.0).map(::clock))
+    }
 }

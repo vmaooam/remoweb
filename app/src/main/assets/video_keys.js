@@ -12,7 +12,7 @@
   function area(e) { var r = e.getBoundingClientRect(); return r.width * r.height; }
   function largest(list) { return list.sort(function (a, b) { return area(b) - area(a); })[0]; }
 
-  // cmd: 'toggle' 또는 이동할 초
+  // cmd: 'toggle', 이동할 초, 또는 지금 위치를 앱에 알리는 'where'
   window.__tvVideo = function (cmd) {
     var el = document.fullscreenElement;
     if (el && el.tagName === 'IFRAME') return send(el, cmd);
@@ -20,6 +20,7 @@
     var v = root.tagName === 'VIDEO' ? root : largest(find(root.shadowRoot || root, 'VIDEO'));
     if (!v) return find(root.shadowRoot || root, 'IFRAME').forEach(function (f) { send(f, cmd); });
     if (cmd === 'toggle') { if (v.paused) v.play(); else v.pause(); }
+    else if (cmd === 'where') { if (window.tvPlaying && isFinite(v.duration)) tvPlaying.postMessage(v.currentTime + ' ' + v.duration); }
     else v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + cmd));
   };
   function send(frame, cmd) { frame.contentWindow.postMessage({ __tvVideo: cmd }, '*'); }
