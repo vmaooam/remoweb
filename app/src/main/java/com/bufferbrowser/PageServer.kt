@@ -20,6 +20,7 @@ class PageServer(
     private val onPin: (String) -> Unit,
     private val onOpen: (String) -> Unit,
     private val onLog: () -> String,
+    private val onLogSent: (String) -> Unit,
 ) {
     interface TokenStore {
         fun all(): Set<String>
@@ -88,6 +89,7 @@ class PageServer(
             write(bytes)
             flush()
         }
+        if (code == 200 && request[1] == "/log") onLogSent(body)
     }
 
     private fun route(path: String, form: Map<String, String>): Pair<Int, String> = when (path) {

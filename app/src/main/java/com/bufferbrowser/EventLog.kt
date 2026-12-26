@@ -26,6 +26,11 @@ object EventLog {
 
     @Synchronized fun read(context: Context) = runCatching { file(context).readText() }.getOrDefault("")
 
+    /** 보낸 부분만 지운다. 보내는 사이에 더해진 기록은 남는다. */
+    @Synchronized fun remove(context: Context, sent: String) {
+        runCatching { file(context).run { writeText(readText().removePrefix(sent)) } }
+    }
+
     fun ram(context: Context): String {
         val info = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java).getMemoryInfo(info)

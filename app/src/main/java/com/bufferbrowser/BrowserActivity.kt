@@ -144,7 +144,9 @@ class BrowserActivity : Activity() {
             WebViewCompat.addWebMessageListener(web, "tvAds", setOf("*")) { _, message, _, _, _ -> message.data?.let(::rememberAd) }
             keepScreenOn()
             WebViewCompat.addWebMessageListener(web, "tvPlaying", setOf("*")) { _, message, _, _, _ ->
-                val times = message.data.orEmpty().split(' ').mapNotNull { it.toDoubleOrNull() }
+                val text = message.data.orEmpty()
+                if (text.startsWith("영상 재생")) return@addWebMessageListener log(text.take(300).replace('\n', ' '))
+                val times = text.split(' ').mapNotNull { it.toDoubleOrNull() }
                 when (times.size) {
                     0 -> keepScreenOn()
                     2 -> position = times[0] to times[1]
@@ -494,6 +496,7 @@ class BrowserActivity : Activity() {
             onPin = { runOnUiThread { pinText.text = "연결 번호 $it" } },
             onOpen = { runOnUiThread { open(it) } },
             onLog = { EventLog.read(this) },
+            onLogSent = { EventLog.remove(this, it); EventLog.add(this, "여기까지 보냄 · 앱 ${BuildConfig.VERSION_NAME}") },
         )
         s.start()
         server = s

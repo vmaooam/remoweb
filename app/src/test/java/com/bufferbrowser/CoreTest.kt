@@ -81,10 +81,12 @@ class CoreTest {
     @Volatile private var pin = ""
     private val opened = ArrayList<String>()
 
+    private val sent = java.util.Collections.synchronizedList(mutableListOf<String>())
+
     private fun server() = PageServer(object : PageServer.TokenStore {
         override fun all() = saved
         override fun add(token: String) { saved.add(token) }
-    }, { pin = it }, { opened.add(it) }, { "기록\n" }).apply { start() }
+    }, { pin = it }, { opened.add(it) }, { "기록\n" }, { sent.add(it) }).apply { start() }
 
     private fun post(port: Int, path: String, body: String): Pair<Int, String> {
         val c = URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection
@@ -110,6 +112,8 @@ class CoreTest {
         assertEquals(401, post(s.port, "/open", form("wrong")).first)
         assertEquals(200 to "기록\n", post(s.port, "/log", "token=$token"))
         assertEquals(401, post(s.port, "/log", "token=wrong").first)
+        Thread.sleep(200)
+        assertEquals(listOf("기록\n"), sent) // 연결된 태블릿이 받아 간 것만 지운다.
         s.stop()
     }
 
