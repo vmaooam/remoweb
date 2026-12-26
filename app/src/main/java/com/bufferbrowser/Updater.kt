@@ -21,6 +21,9 @@ object Updater {
     private const val EVERY_MS = 6 * 3_600_000L
     @Volatile private var checkedAt = -EVERY_MS
 
+    /** 앱을 끝내도 프로세스는 남으므로, 다시 켜면 새로 확인하게 한다. */
+    fun reset() { checkedAt = -EVERY_MS }
+
     fun check(activity: Activity) {
         val now = SystemClock.elapsedRealtime()
         if (now - checkedAt < EVERY_MS) return

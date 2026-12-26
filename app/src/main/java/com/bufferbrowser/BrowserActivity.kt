@@ -522,6 +522,7 @@ class BrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing) Updater.reset()
         web.removeCallbacks(recovery)
         web.removeCallbacks(allowSleep)
         web.destroy()
