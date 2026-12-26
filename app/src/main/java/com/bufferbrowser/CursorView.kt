@@ -15,6 +15,7 @@ class CursorView(
     private val onEdge: (dx: Int, dy: Int) -> Unit,
     private val onMove: (y: Float) -> Unit,
     private val onDoubleOk: () -> Unit,
+    private val onTap: (x: Float, y: Float) -> Unit,
 ) : View(context) {
     private val density = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC2979FF.toInt() }
@@ -99,6 +100,7 @@ class CursorView(
             target.dispatchTouchEvent(e)
             e.recycle()
         }
+        onTap(px, py)
     }
 
     private companion object { const val DOUBLE_MS = 350L }

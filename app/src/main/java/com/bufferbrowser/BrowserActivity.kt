@@ -9,6 +9,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
@@ -177,7 +178,10 @@ class BrowserActivity : Activity() {
             // 커서가 맨 위에 닿으면 주소줄을 보이고, 주소줄을 벗어나면 숨긴다.
             if (y <= 0f) bar.visibility = View.VISIBLE
             else if (y > bar.height && paired()) bar.visibility = View.GONE
-        }, ::videoFullscreen)
+        }, ::videoFullscreen, { x, y ->
+            val onAddress = bar.isShown && y < bar.bottom && x.toInt() in address.left..address.right
+            web.postDelayed({ showKeyboard(onAddress) }, 500) // 무엇을 눌렀는지 웹 엔진이 알려줄 때까지 기다린다.
+        })
         hint = TextView(this).apply {
             textSize = 20f
             setTextColor(0xFFFFFFFF.toInt())
@@ -234,6 +238,19 @@ class BrowserActivity : Activity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             colorHandler = WebViewCompat.addDocumentStartJavaScript(web, js, setOf("*"))
         }
+    }
+
+    /** 입력창을 누르면 키보드를 직접 부른다. TV에 따라 저절로 뜨지 않는다. */
+    private fun showKeyboard(onAddress: Boolean) {
+        val view = when {
+            onAddress -> address
+            web.hitTestResult.type == WebView.HitTestResult.EDIT_TEXT_TYPE -> web
+            else -> return
+        }
+        view.requestFocus()
+        val shown = getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
+        val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        log("키보드 ${if (view === web) "웹" else "주소줄"} · 요청 $shown · 자판 ${resources.configuration.keyboard} · ${ime?.substringBefore('/')}")
     }
 
     private fun paired() = prefs.getStringSet("tokens", emptySet())!!.isNotEmpty()
