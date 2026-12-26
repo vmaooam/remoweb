@@ -1,5 +1,10 @@
 # 📺 리모웹
 
+### ⬇️ [최신 버전 내려받기 (remoweb.apk)](https://github.com/vmaooam/remoweb/raw/release/remoweb.apk)
+
+[![최신 버전](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fvmaooam%2Fremoweb%2Frelease%2Fversion.json&query=%24.name&label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&color=blue)](https://github.com/vmaooam/remoweb/tree/release)
+Android 8.0 이상 · TV와 태블릿에 같은 파일을 설치해요.
+
 태블릿에서 보던 웹페이지를 TV로 보내면, **TV가 알아서 영상을 받아 틀어주는** 앱이에요.
 Android TV와 안드로이드 태블릿에서 쓸 수 있어요.
 
@@ -21,7 +26,7 @@ Android TV와 안드로이드 태블릿에서 쓸 수 있어요.
 
 ## 시작하기
 
-1. [여기](https://github.com/vmaooam/remoweb/tree/release)에서 `remoweb-…apk` 파일을 받아 **TV와 태블릿에 똑같이** 설치해요. TV에서는 브라우저가, 태블릿에서는 보내기 화면이 열려요.
+1. 맨 위의 [remoweb.apk](https://github.com/vmaooam/remoweb/raw/release/remoweb.apk)를 받아 **TV와 태블릿에 똑같이** 설치해요. TV에서는 브라우저가, 태블릿에서는 보내기 화면이 열려요.
 2. TV에서 리모웹을 켜요. 두 기기는 같은 Wi-Fi에 있어야 해요.
 3. 태블릿 Chrome에서 보던 페이지를 **공유 → TV로 보내기**로 보내고 TV를 골라요. 링크를 복사한 뒤 리모웹을 열어도 주소가 채워져요.
 4. 처음 한 번만 TV 화면 위쪽에 보이는 **6자리 연결 번호**를 넣어요.
@@ -81,6 +86,6 @@ JDK 17, Android SDK 36, Gradle 8.14를 써요.
 | `assets/adblock.js` | 광고 숨기기 |
 | `assets/video_keys.js` | 리모컨으로 웹 영상 조작하기 |
 
-**새 버전 올리기:** `release` 브랜치에 APK를 넣고 `version.json`을 고치면 앱이 알아서 알려줘요. `versionCode`가 더 높고 서명 키가 같아야 설치돼요.
+**새 버전 올리기:** `release` 브랜치에 APK를 `remoweb-<버전>.apk`와 `remoweb.apk`(위 내려받기 링크용) 두 이름으로 넣고 `version.json`을 고치면 앱이 알아서 알려줘요. `versionCode`가 더 높고 서명 키가 같아야 설치돼요.
 
 **서명 키:** 이 저장소에는 없어요. 관리자의 비공개 저장소 `vmaooam/remoweb-key`에 만드는 방법과 함께 보관해요. 직접 빌드한 앱은 서명이 달라서, 이미 깔린 리모웹을 지우고 설치해야 해요.
