@@ -208,7 +208,7 @@ class BrowserActivity : Activity() {
         val duration = message.substringAfter(' ').toDoubleOrNull() ?: return
         if (message.startsWith("?")) {
             val seconds = positions.find(pageUrl, duration)
-            if (seconds > 0) log("이어보기 ${seconds.toInt()}초")
+            log(if (seconds > 0) "이어보기 ${seconds.toInt()}초" else "위치 기억 시작")
             reply.postMessage(seconds.toString())
         } else {
             message.substringBefore(' ').toDoubleOrNull()?.let { positions.save(pageUrl, it, duration) }

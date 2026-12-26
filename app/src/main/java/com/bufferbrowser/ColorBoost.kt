@@ -17,8 +17,9 @@ object ColorBoost {
     )
 
     private fun prefs(context: Context) = context.getSharedPreferences("tv", Context.MODE_PRIVATE)
-    fun level(context: Context) = prefs(context).getInt("color", 0)
-    fun set(context: Context, level: Int) = prefs(context).edit().putInt("color", level).apply()
+    // 0.14에서 보정과 기본값이 바뀌어, 예전에 고른 값("color")은 쓰지 않고 새 기본값에서 시작한다.
+    fun level(context: Context) = prefs(context).getInt("colorLevel", 1)
+    fun set(context: Context, level: Int) = prefs(context).edit().putInt("colorLevel", level).apply()
     fun next(context: Context) = set(context, (level(context) + 1) % LEVELS.size)
     fun label(context: Context) = "색감 ${LEVELS[level(context)].label}"
 
