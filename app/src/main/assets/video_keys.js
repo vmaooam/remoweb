@@ -19,10 +19,19 @@
     var root = el || document;
     var v = root.tagName === 'VIDEO' ? root : largest(find(root.shadowRoot || root, 'VIDEO'));
     if (!v) return find(root.shadowRoot || root, 'IFRAME').forEach(function (f) { send(f, cmd); });
-    if (cmd === 'toggle') { if (v.paused) v.play(); else v.pause(); }
+    if (cmd === 'toggle') { if (v.paused) v.play(); else { v.pause(); ahead(v); } }
     else if (cmd === 'where') { if (window.tvPlaying && isFinite(v.duration)) tvPlaying.postMessage(v.currentTime + ' ' + v.duration); }
     else v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + cmd));
   };
+  // 멈춰 둔 동안 앞으로 몇 초를 받아 두었는지 2초마다 앱에 알린다.
+  function ahead(v) {
+    if (!v.paused || !v.isConnected || !window.tvPlaying || !isFinite(v.duration)) return;
+    var t = v.currentTime, s = 0;
+    for (var i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t + 0.5 && v.buffered.end(i) > t) s = v.buffered.end(i) - t;
+    tvPlaying.postMessage(t + ' ' + v.duration + ' ' + s);
+    clearTimeout(v.__tvAhead);
+    v.__tvAhead = setTimeout(ahead, 2000, v);
+  }
   function send(frame, cmd) { frame.contentWindow.postMessage({ __tvVideo: cmd }, '*'); }
 
   // 재생 중인 영상, 없으면 가장 큰 영상, 그것도 없으면 화면의 1/5이 넘는 iframe을 전체화면으로 만든다.

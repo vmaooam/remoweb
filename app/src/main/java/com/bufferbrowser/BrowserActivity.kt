@@ -144,9 +144,12 @@ class BrowserActivity : Activity() {
             WebViewCompat.addWebMessageListener(web, "tvAds", setOf("*")) { _, message, _, _, _ -> message.data?.let(::rememberAd) }
             keepScreenOn()
             WebViewCompat.addWebMessageListener(web, "tvPlaying", setOf("*")) { _, message, _, _, _ ->
-                keepScreenOn()
                 val times = message.data.orEmpty().split(' ').mapNotNull { it.toDoubleOrNull() }
-                if (times.size == 2) position = times[0] to times[1]
+                when (times.size) {
+                    0 -> keepScreenOn()
+                    2 -> position = times[0] to times[1]
+                    3 -> showPaused(times[0], times[1], times[2])
+                }
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addDocumentStartJavaScript(web, playingJs, setOf("*"))
@@ -440,6 +443,13 @@ class BrowserActivity : Activity() {
         }
     }
 
+    /** 멈춰 둔 동안 얼마나 받아 두었는지 보여준다. 다른 안내가 떠 있으면 비켜 준다. */
+    private fun showPaused(now: Double, end: Double, ahead: Double) {
+        if (fullscreen == null || holdSeek != 0 || SystemClock.elapsedRealtime() < colorHintUntil) return
+        showHint("❚❚  ${clock(now)} / ${clock(end)}    앞으로 ${clock(ahead)} 받아 둠", 3_000)
+        log("멈춤 · 받아 둔 영상 ${ahead.toInt() / 30 * 30}초 이상") // 같은 기록은 한 번만 남는다.
+    }
+
     private fun showHint(text: String, ms: Long) {
         hint.text = text
         hint.visibility = View.VISIBLE
@@ -453,7 +463,10 @@ class BrowserActivity : Activity() {
             fullscreen != null -> fullscreenCallback?.onCustomViewHidden()
             address.hasFocus() -> { address.clearFocus(); web.requestFocus() }
             web.canGoBack() -> web.goBack()
-            else -> super.onBackPressed()
+            else -> AlertDialog.Builder(this).setTitle("리모웹을 종료하시겠습니까?")
+                .setPositiveButton("예") { _, _ -> finish() }
+                .setNegativeButton("아니오", null).show()
+                .getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus() // 뒤로를 연달아 누르다 꺼지지 않게
         }
     }
 
