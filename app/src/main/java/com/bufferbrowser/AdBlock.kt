@@ -9,6 +9,8 @@ object AdBlock {
         "google-analytics.com", "adnxs.com", "criteo.com", "criteo.net", "taboola.com", "outbrain.com",
         "popads.net", "popcash.net", "propellerads.com", "juicyads.com", "exoclick.com", "exosrv.com",
         "hilltopads.net", "adsterra.com", "mgid.com",
+        // 시청자끼리 영상을 주고받게 이어 주는 서버. wss 연결은 assets/adblock.js가 막는다.
+        "tracker.bunny-frame.online", "tracker.openwebtorrent.com",
     )
 
     /** 막은 그림 대신 주는 1x1 투명 GIF. */

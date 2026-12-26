@@ -3,6 +3,14 @@
   if (window.__tvAdblock) return;
   window.__tvAdblock = true;
 
+  // wss 연결은 앱의 요청 차단을 거치지 않으므로 여기서 없는 주소로 돌린다. 사이트에는 접속 실패로 보인다.
+  if (window.WebSocket) window.WebSocket = new Proxy(window.WebSocket, {
+    construct: function (target, args, self) {
+      if (/^wss?:\/\/([^/?#]*\.)?tracker\.(bunny-frame\.online|openwebtorrent\.com)\.?([:/?#]|$)/i.test(String(args[0]))) args[0] = 'wss://blocked.invalid/';
+      return Reflect.construct(target, args, self);
+    }
+  });
+
   // a.example.co.kr과 example.co.kr을 같은 사이트로 본다.
   function site(host) {
     var p = host.toLowerCase().split('.');

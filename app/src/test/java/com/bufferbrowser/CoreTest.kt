@@ -45,6 +45,8 @@ class CoreTest {
     @Test fun adBlock() {
         assertTrue(AdBlock.blocks("https://ad.doubleclick.net/x.js?a=|b"))
         assertTrue(AdBlock.blocks("https://www.coupang.com/ads/1"))
+        assertTrue(AdBlock.blocks("https://tracker.bunny-frame.online/api/c?x=1"))
+        assertFalse(AdBlock.blocks("https://bunny-frame.online/video"))
         assertFalse(AdBlock.blocks("https://www.coupang.com/vp/1"))
         assertFalse(AdBlock.blocks("https://notcriteo.com/a.js"))
         assertFalse(AdBlock.blocks("https://a.com/banner/movie.m3u8"))
