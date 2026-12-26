@@ -2,15 +2,14 @@ package com.bufferbrowser
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.os.Handler
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -42,29 +41,24 @@ object Updater {
     private fun ask(activity: Activity, json: JSONObject) {
         AlertDialog.Builder(activity).setTitle("새 버전 ${json.getString("name")}이 있습니다")
             .setMessage(json.optString("notes"))
-            .setPositiveButton("업데이트") { _, _ -> download(activity.applicationContext, json.getString("apk")) }
+            .setPositiveButton("업데이트") { _, _ -> download(activity, json.getString("apk")) }
             .setNegativeButton("나중에", null).show()
             .getButton(AlertDialog.BUTTON_POSITIVE).requestFocus() // 리모컨으로 바로 누를 수 있게
     }
 
-    private fun download(context: Context, apk: String) {
+    private fun download(activity: Activity, apk: String) {
+        val context = activity.applicationContext
         Toast.makeText(context, "새 버전을 받는 중입니다…", Toast.LENGTH_LONG).show()
         Thread {
             runCatching {
-                val installer = context.packageManager.packageInstaller
-                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-                params.setAppPackageName(context.packageName)
-                installer.openSession(installer.createSession(params)).use { session ->
-                    connect(apk).inputStream.use { input ->
-                        session.openWrite("apk", 0, -1).use { output ->
-                            input.copyTo(output)
-                            session.fsync(output)
-                        }
-                    }
-                    // 설치 결과를 시스템이 채워 넣어야 하므로 MUTABLE이어야 한다.
-                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-                    session.commit(PendingIntent.getBroadcast(context, 0, Intent(context, Result::class.java), flags).intentSender)
-                }
+                val file = File(context.cacheDir, "update/remoweb.apk").apply { parentFile?.mkdirs() }
+                connect(apk).inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
+                // 안드로이드의 설치 화면에 맡긴다. 설치하면서 앱이 꺼져도 그 화면은 남아 "열기"로 바로 다시 켤 수 있다.
+                activity.startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(FileProvider.getUriForFile(context, "${context.packageName}.files", file), "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
             }.onFailure { failed(context, it.toString()) }
         }.start()
     }
@@ -79,20 +73,5 @@ object Updater {
         readTimeout = 30_000
         useCaches = false
         check(responseCode == 200) { "HTTP $responseCode" }
-    }
-
-    class Result : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                    @Suppress("DEPRECATION")
-                    val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-                PackageInstaller.STATUS_SUCCESS -> EventLog.add(context, "업데이트 완료")
-                PackageInstaller.STATUS_FAILURE_ABORTED -> {}
-                else -> failed(context, "$status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
-            }
-        }
     }
 }
