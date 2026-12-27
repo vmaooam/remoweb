@@ -127,14 +127,27 @@
     var box = null;
     for (var n = el; n && n !== document.body; n = n.parentElement) {
       if (!/fixed|absolute/.test(getComputedStyle(n).position)) continue;
-      // 화면을 거의 다 덮는 상자는 팝업이 아니라 페이지일 수 있다.
+      // 화면을 거의 다 덮는 상자는 팝업이 아니라 페이지일 수 있다. 안내 글만 짧게 든 것은 팝업을 띄우려고 덮은 막이다.
       var r = n.getBoundingClientRect();
-      if (r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.95 || n.querySelector('video')) break;
+      if (r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.95 && (n.textContent.replace(/\s+/g, '').length > 400 || n.querySelectorAll('img').length > 5) ||
+        n.querySelector('video,iframe')) break;
       box = n;
     }
     if (!box) return;
     box.querySelectorAll('img').forEach(function (img) { if (img.getBoundingClientRect().width >= 200) report(img); });
     hideBox(box);
+    // 막을 따로 깔아 둔 곳은 막도 치우고, 팝업이 잠근 스크롤을 푼다.
+    [].forEach.call(box.parentElement.children, function (e) {
+      var r = e.getBoundingClientRect();
+      if (e !== box && getComputedStyle(e).position === 'fixed' && r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.95 &&
+        !e.textContent.trim() && !e.querySelector('img,video,iframe')) hide(e);
+    });
+    if (!document.getElementById('__tvscroll')) {
+      var s = document.createElement('style');
+      s.id = '__tvscroll';
+      s.textContent = 'html{overflow-y:auto!important}body{overflow-y:visible!important}';
+      document.head.appendChild(s);
+    }
   }
 
   var FRAMES = 'ins.adsbygoogle,iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"]';

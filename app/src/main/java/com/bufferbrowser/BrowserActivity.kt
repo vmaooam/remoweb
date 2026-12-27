@@ -57,18 +57,20 @@ class BrowserActivity : Activity() {
     private var recovery: Runnable? = null
     private var refusedAt = 0L
     private var refused = 0
+    private var near: JSONObject? = null
+    private var nearUntil = 0L
     private var recovered = false
     @Volatile private var adblock = true
     private var adblockHandler: ScriptHandler? = null
     /** 광고로 판정했던 그림들. 이 TV에만 저장한다. */
     @Volatile private var adImages: Set<String> = emptySet()
     private var colorHandler: ScriptHandler? = null
-    private var colorHintUntil = 0L
     private var fullscreenEndedAt = -10_000L
     private var fullscreenAskedAt = 0L
     private var holdSeek = 0
     private var position: Pair<Double, Double>? = null
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
+    private val nearJs by lazy { assets.open("near.js").bufferedReader().readText() }
     private val editJs by lazy { assets.open("edit.js").bufferedReader().readText() }
     private val playingJs by lazy { assets.open("playing.js").bufferedReader().readText() }
     private var server: PageServer? = null
@@ -145,6 +147,7 @@ class BrowserActivity : Activity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, videoKeys, setOf("*"))
             WebViewCompat.addDocumentStartJavaScript(web, editJs, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(web, nearJs, setOf("*"))
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "tvAds", setOf("*")) { _, message, _, _, _ -> message.data?.let(::rememberAd) }
@@ -389,6 +392,10 @@ class BrowserActivity : Activity() {
         restoreFullscreen = false // 사용자가 조작하면 자동 복귀를 그만둔다.
         // 주소를 입력하는 동안에는 방향키를 TV 키보드가 쓴다.
         if (!address.hasFocus()) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
+                if (event.action == KeyEvent.ACTION_UP) web.removeCallbacks(askReload)
+                else if (event.repeatCount == 0) web.postDelayed(askReload, 5_000)
+            }
             // 전체화면에서는 영상 조작이 기본이고, 위 키로 커서를 부른 동안에만 마우스가 된다.
             if (fullscreen != null && cursor.visibility != View.VISIBLE && videoKey(event)) return true
             if (cursor.onKey(event)) return true
@@ -400,16 +407,65 @@ class BrowserActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
-    /** 처음 누르면 지금 색감만 보이고, 안내가 떠 있을 때 누르면 바꾼다. */
-    private fun colorKey(event: KeyEvent) {
-        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return
-        val now = SystemClock.elapsedRealtime()
-        if (now < colorHintUntil) {
-            ColorBoost.next(this)
-            applyColor()
+    /** 확인을 5초 누르고 있으면 페이지를 새로 열지 묻는다. 영상이 멈춘 채 돌아오지 않을 때 쓴다. */
+    private val askReload = Runnable {
+        val full = fullscreen != null
+        // 누르기 시작할 때 재생/일시정지가 바뀌었으므로 되돌린다.
+        if (full && cursor.visibility != View.VISIBLE) web.evaluateJavascript("$videoKeys;__tvVideo('toggle')", null)
+        AlertDialog.Builder(this).setTitle("새로고침하시겠습니까?")
+            .setPositiveButton("예") { _, _ ->
+                log("직접 새로고침")
+                restoreFullscreen = full
+                web.reload()
+                showHint("다시 불러오는 중…", 6_000)
+            }
+            .setNegativeButton("아니오", null).show()
+            .getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
+    }
+
+    /** ▼를 누르면 이전화/다음화를 고르는 상태가 된다. 5초 안에 ◀ ▶를 누르면 넘길지 묻는다. */
+    private fun chooseNear() {
+        web.evaluateJavascript("$nearJs;__tvNearAsk()", null)
+        readNear(10)
+    }
+
+    /** iframe 안의 플레이어는 TV가 바쁘면 늦게 대답하므로 찾을 때까지 3초쯤 다시 본다. */
+    private fun readNear(tries: Int) {
+        web.postDelayed({
+            web.evaluateJavascript("__tvNear()") { if (tries > 1 && "true" !in it) readNear(tries - 1) else showNear(it) }
+        }, 300)
+    }
+
+    private fun showNear(result: String) {
+        val found = runCatching { JSONObject(result) }.getOrNull() ?: return
+        val prev = found.getBoolean("prev")
+        val next = found.getBoolean("next")
+        if (!prev && !next) {
+            log("이전화·다음화 못 찾음 · ${found.optString("seen")}")
+            showHint("이 페이지에서 이전화·다음화를 찾지 못했어요", 3_000)
+            return
         }
-        colorHintUntil = now + 4_000
-        showHint("${ColorBoost.label(this)}    ▼ 누르면 바뀜", 4_000)
+        near = found
+        nearUntil = SystemClock.elapsedRealtime() + 5_000
+        showHint("${if (prev) "◀ 이전화" else "이전화 없음"}    |    ${if (next) "다음화 ▶" else "다음화 없음"}", 5_000)
+    }
+
+    private fun askNear(direction: Int) {
+        nearUntil = 0
+        hint.visibility = View.GONE
+        val (side, label) = if (direction < 0) "prev" to "이전화" else "next" to "다음화"
+        if (near?.optBoolean(side) != true) return showHint("$label 없음", 2_000)
+        AlertDialog.Builder(this).setTitle("${label}로 넘기시겠습니까?")
+            .setPositiveButton("예") { _, _ -> goNear(side, label) }
+            .setNegativeButton("아니오", null).show()
+            .getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
+    }
+
+    private fun goNear(side: String, label: String) {
+        log("${label}로 넘김")
+        restoreFullscreen = true // 새 페이지가 열리면 전체화면으로 이어 본다.
+        web.evaluateJavascript("$nearJs;__tvGo('$side')", null)
+        showHint("$label 여는 중…", 6_000)
     }
 
     /** 좌우를 누르고 있으면 갈 곳만 점점 빠르게 보여주고, 손을 떼면 한 번에 옮긴다. */
@@ -437,7 +493,7 @@ class BrowserActivity : Activity() {
 
     private fun videoKey(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-            colorKey(event)
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseNear()
             return true
         }
         val direction = when (event.keyCode) {
@@ -445,6 +501,11 @@ class BrowserActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> 1
             else -> 0
         }
+        if (direction != 0 && SystemClock.elapsedRealtime() < nearUntil) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) askNear(direction)
+            return true
+        }
+        nearUntil = 0
         if (direction != 0 && holdKey(event, direction)) return true
         val (command, label) = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> "-10" to "◀◀ 10초"
@@ -494,15 +555,15 @@ class BrowserActivity : Activity() {
                 override fun onComplete(id: Long) {
                     if (fullscreen !== view) return
                     log("전체화면 ${SystemClock.elapsedRealtime() - begin}ms")
-                    showHint("◀ ▶ 10초 이동    확인 재생/정지    ▲ 마우스    ▼ 색감", 4_000)
+                    showHint("◀ ▶ 10초 이동    확인 재생/정지    ▲ 마우스    ▼ 이전화/다음화", 4_000)
                 }
             })
         }
     }
 
-    /** 멈춰 둔 동안 얼마나 받아 두었는지 보여준다. 다른 안내가 떠 있으면 비켜 준다. */
+    /** 멈춰 둔 동안 얼마나 받아 두었는지 보여준다. */
     private fun showPaused(now: Double, end: Double, ahead: Double) {
-        if (fullscreen == null || holdSeek != 0 || SystemClock.elapsedRealtime() < colorHintUntil) return
+        if (fullscreen == null || holdSeek != 0) return
         showHint("❚❚  ${clock(now)} / ${clock(end)}    앞으로 ${clock(ahead)} 받아 둠", 3_000)
         log("멈춤 · 받아 둔 영상 ${ahead.toInt() / 30 * 30}초 이상") // 같은 기록은 한 번만 남는다.
     }
@@ -570,6 +631,7 @@ class BrowserActivity : Activity() {
 
     override fun onStop() {
         web.removeCallbacks(sample)
+        web.removeCallbacks(askReload)
         web.removeCallbacks(recovery) // 앱을 나간 뒤에 영상이 저절로 뜨지 않게
         registration?.let { runCatching { nsd.unregisterService(it) } }
         server?.stop()
