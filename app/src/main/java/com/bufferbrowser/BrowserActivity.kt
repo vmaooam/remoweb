@@ -55,6 +55,8 @@ class BrowserActivity : Activity() {
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private val detector = MediaDetector()
     private var recovery: Runnable? = null
+    private var refusedAt = 0L
+    private var refused = 0
     private var recovered = false
     @Volatile private var adblock = true
     private var adblockHandler: ScriptHandler? = null
@@ -616,8 +618,27 @@ class BrowserActivity : Activity() {
             return null
         }
 
-        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) =
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             log("HTTP ${response.statusCode} ${EventLog.short(request.url.toString())}")
+            // 오래 보면 영상 주소의 기한이 끝나 조각이 줄줄이 403으로 막히거나 410이 온다. 페이지를 새로 열어야 이어진다.
+            val now = SystemClock.elapsedRealtime()
+            if (response.statusCode == 403) {
+                if (now - refusedAt > 30_000) {
+                    refusedAt = now
+                    refused = 0
+                }
+                refused++
+            }
+            val expired = response.statusCode == 410 || fullscreen != null && refused >= 10
+            // 없어진 영상이면 되풀이하지 않게 5분에 한 번만 한다.
+            if (!expired || request.isForMainFrame || now - renewedAt < 5 * 60_000) return
+            renewedAt = now
+            refused = 0
+            log("재생 시간 만료 · 새로고침")
+            restoreFullscreen = fullscreen != null
+            view.reload()
+            showHint("재생 시간이 끝나 다시 불러오는 중…", 6_000)
+        }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
             log("${error.description} ${EventLog.short(request.url.toString())}")
@@ -668,6 +689,7 @@ class BrowserActivity : Activity() {
         private const val SLEEP_MS = 15 * 60_000L
         /** 화면을 다시 만들어도 남아 있어야 한다. */
         private var restoreFullscreen = false
+        private var renewedAt = -5 * 60_000L
         private const val PAUSE = "document.querySelectorAll('video,audio').forEach(v => v.pause())"
         const val SAMPLE = "https://www.visualon.com/index.php/html5-player-chromecast-demo/"
 
