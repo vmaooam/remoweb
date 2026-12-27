@@ -49,21 +49,64 @@ object Updater {
             .getButton(AlertDialog.BUTTON_POSITIVE).requestFocus() // 리모컨으로 바로 누를 수 있게
     }
 
+    /** 다 받을 때까지 안내를 띄워 둔다. 설치 화면이 안 떴거나 그냥 닫혔으면 이 창에서 다시 연다.
+     *  닫기 버튼을 두면 받는 동안 선택이 거기 가 있어 확인을 한 번 더 누를 때 닫힌다. 닫을 때는 뒤로를 쓴다. */
     private fun download(activity: Activity, apk: String) {
         val context = activity.applicationContext
-        Toast.makeText(context, "새 버전을 받는 중입니다…", Toast.LENGTH_LONG).show()
+        val file = File(context.cacheDir, "update/remoweb.apk").apply { parentFile?.mkdirs() }
+        val dialog = AlertDialog.Builder(activity).setTitle("새 버전을 받는 중입니다").setMessage("0%")
+            .setPositiveButton("설치", null).show()
+        dialog.setCanceledOnTouchOutside(false)
+        val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        button.isEnabled = false
+        button.setOnClickListener { install(activity, file) } // 눌러도 창은 닫지 않는다.
         Thread {
             runCatching {
-                val file = File(context.cacheDir, "update/remoweb.apk").apply { parentFile?.mkdirs() }
-                connect(apk).inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
-                // 안드로이드의 설치 화면에 맡긴다. 설치하면서 앱이 꺼져도 그 화면은 남아 "열기"로 바로 다시 켤 수 있다.
-                activity.startActivity(
-                    Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(FileProvider.getUriForFile(context, "${context.packageName}.files", file), "application/vnd.android.package-archive")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }.onFailure { failed(context, it.toString()) }
+                val started = SystemClock.elapsedRealtime()
+                val connection = connect(apk)
+                val total = connection.contentLength
+                connection.inputStream.use { input ->
+                    file.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var done = 0L
+                        var shown = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            done += n
+                            val percent = if (total > 0) done * 100 / total else 0
+                            if (percent > shown) activity.runOnUiThread { dialog.setMessage("$percent%") }
+                            shown = percent
+                        }
+                    }
+                }
+                EventLog.add(context, "업데이트 받음 $apk · ${(SystemClock.elapsedRealtime() - started) / 1000}초")
+                activity.runOnUiThread {
+                    if (!dialog.isShowing || activity.isDestroyed) return@runOnUiThread
+                    dialog.setTitle("새 버전을 받았습니다")
+                    dialog.setMessage("설치 화면이 안 보이면 설치를 눌러 주세요")
+                    button.isEnabled = true
+                    button.requestFocus()
+                    install(activity, file)
+                }
+            }.onFailure {
+                activity.runOnUiThread { if (!activity.isDestroyed) dialog.dismiss() }
+                failed(context, it.toString())
+            }
         }.start()
+    }
+
+    /** 안드로이드의 설치 화면에 맡긴다. 설치하면서 앱이 꺼져도 그 화면은 남아 "열기"로 바로 다시 켤 수 있다. */
+    private fun install(activity: Activity, file: File) {
+        runCatching {
+            activity.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(FileProvider.getUriForFile(activity, "${activity.packageName}.files", file), "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            EventLog.add(activity, "설치 화면 부름")
+        }.onFailure { failed(activity.applicationContext, it.toString()) }
     }
 
     private fun failed(context: Context, reason: String) {
