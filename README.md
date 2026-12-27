@@ -84,6 +84,7 @@ JDK 17, Android SDK 36, Gradle 8.14를 써요.
 | `SendActivity` | 태블릿의 보내기 화면 |
 | `PageServer` | 태블릿이 보낸 주소를 TV에서 받기 |
 | `assets/adblock.js` | 광고 숨기기 |
+| `assets/edit.js` | 페이지 입력칸에 글 넣기 |
 | `assets/video_keys.js` | 리모컨으로 웹 영상 조작하기 |
 
 **새 버전 올리기:** `release` 브랜치에 APK를 `remoweb-<버전>.apk`와 `remoweb.apk`(위 내려받기 링크용) 두 이름으로 넣고 `version.json`을 고치면 앱이 알아서 알려줘요. `versionCode`가 더 높고 서명 키가 같아야 설치돼요.

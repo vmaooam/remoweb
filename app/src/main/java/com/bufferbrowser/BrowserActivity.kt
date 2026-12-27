@@ -32,6 +32,7 @@ import android.widget.TextView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 import kotlin.math.abs
@@ -66,6 +67,7 @@ class BrowserActivity : Activity() {
     private var holdSeek = 0
     private var position: Pair<Double, Double>? = null
     private val adblockJs by lazy { assets.open("adblock.js").bufferedReader().readText() }
+    private val editJs by lazy { assets.open("edit.js").bufferedReader().readText() }
     private val playingJs by lazy { assets.open("playing.js").bufferedReader().readText() }
     private var server: PageServer? = null
     private val prefs by lazy { getSharedPreferences("tv", MODE_PRIVATE) }
@@ -140,6 +142,7 @@ class BrowserActivity : Activity() {
         // 다른 사이트의 iframe에 든 영상도 조작하려면 모든 프레임에 넣어야 한다.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, videoKeys, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(web, editJs, setOf("*"))
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "tvAds", setOf("*")) { _, message, _, _, _ -> message.data?.let(::rememberAd) }
@@ -180,7 +183,16 @@ class BrowserActivity : Activity() {
             else if (y > bar.height && paired()) bar.visibility = View.GONE
         }, ::videoFullscreen, { x, y ->
             val onAddress = bar.isShown && y < bar.bottom && x.toInt() in address.left..address.right
-            web.postDelayed({ showKeyboard(onAddress) }, 500) // 무엇을 눌렀는지 웹 엔진이 알려줄 때까지 기다린다.
+            // 페이지가 누른 것을 처리할 때까지 기다린다.
+            web.postDelayed({
+                if (onAddress) showKeyboard(address)
+                else web.evaluateJavascript("window.__tvEdit&&__tvEdit()") { field ->
+                    if (isFinishing) return@evaluateJavascript
+                    if (field.startsWith("{")) askText(JSONObject(field))
+                    // iframe 안의 입력칸은 페이지에 바로 쓴다.
+                    else if (web.hitTestResult.type == WebView.HitTestResult.EDIT_TEXT_TYPE) showKeyboard(web)
+                }
+            }, 500)
         })
         hint = TextView(this).apply {
             textSize = 20f
@@ -241,16 +253,40 @@ class BrowserActivity : Activity() {
     }
 
     /** 입력창을 누르면 키보드를 직접 부른다. TV에 따라 저절로 뜨지 않는다. */
-    private fun showKeyboard(onAddress: Boolean) {
-        val view = when {
-            onAddress -> address
-            web.hitTestResult.type == WebView.HitTestResult.EDIT_TEXT_TYPE -> web
-            else -> return
-        }
+    private fun showKeyboard(view: View) {
         view.requestFocus()
         val shown = getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
         val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-        log("키보드 ${if (view === web) "웹" else "주소줄"} · 요청 $shown · 자판 ${resources.configuration.keyboard} · ${ime?.substringBefore('/')}")
+        log("키보드 ${if (view === web) "웹" else if (view === address) "주소줄" else "입력창"} · 요청 $shown · 자판 ${resources.configuration.keyboard} · ${ime?.substringBefore('/')}")
+    }
+
+    /** 페이지의 입력칸 대신 앱의 입력창에서 글을 받아 넣는다. */
+    private fun askText(field: JSONObject) {
+        val search = field.getBoolean("search")
+        val input = EditText(this).apply {
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or when (field.getString("type")) {
+                "password" -> InputType.TYPE_TEXT_VARIATION_PASSWORD
+                "email" -> InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                "url" -> InputType.TYPE_TEXT_VARIATION_URI
+                else -> 0
+            }
+            imeOptions = if (search) EditorInfo.IME_ACTION_SEARCH else EditorInfo.IME_ACTION_DONE
+            hint = field.getString("hint")
+            setText(field.getString("text"))
+            selectAll()
+        }
+        fun done() = web.evaluateJavascript("window.__tvType&&__tvType(${JSONObject.quote(input.text.toString())})", null)
+        val dialog = AlertDialog.Builder(this).setTitle(if (search) "검색" else "입력").setView(input)
+            .setPositiveButton(if (search) "검색" else "확인") { _, _ -> done() }
+            .setNegativeButton("취소", null).show()
+        input.setOnEditorActionListener { _, _, _ ->
+            dialog.dismiss()
+            done()
+            true
+        }
+        // 창이 선택되기 전에 부르면 TV가 거절한다.
+        input.viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (focused) input.post { showKeyboard(input) } }
     }
 
     private fun paired() = prefs.getStringSet("tokens", emptySet())!!.isNotEmpty()
@@ -552,6 +588,7 @@ class BrowserActivity : Activity() {
             // 구형 WebView는 문서 시작 스크립트를 지원하지 않는다.
             if (adblock && adblockHandler == null) view.evaluateJavascript(adblockJs, null)
             if (colorHandler == null) view.evaluateJavascript(playingJs, null)
+            if (colorHandler == null) view.evaluateJavascript(editJs, null)
             if (colorHandler == null) view.evaluateJavascript(ColorBoost.js(ColorBoost.level(this@BrowserActivity)), null)
             log("페이지 ${EventLog.short(url)} · ${EventLog.ram(this@BrowserActivity)}")
         }
