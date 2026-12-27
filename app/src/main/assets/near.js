@@ -44,7 +44,22 @@
   function look() {
     var seen = all().map(function (e) { return e.tagName + '.' + (e.getAttribute('class') || '') + ' ' + label(e).slice(0, 20); })
       .filter(function (t) { return /이전|다음|prev|next|\d+\s*[화회]/i.test(t); }).slice(0, 5).join(' | ');
-    return { prev: find('prev').score, next: find('next').score, seen: seen };
+    return { prev: find('prev').score, next: find('next').score, seen: seen, link: { prev: link('prev'), next: link('next') }, what: { prev: what('prev'), next: what('next') } };
+  }
+  /** 로그에 남길 버튼 설명. 주소는 마지막 부분만 적는다. */
+  function what(side) {
+    var e = find(side).el;
+    return e ? e.tagName + '.' + (e.getAttribute('class') || '').slice(0, 40) + ' ' + label(e).slice(0, 20) +
+      (/^http/.test(e.href) ? ' → ' + e.pathname.split('/').pop().slice(0, 40) : ' → 주소 없음') : '';
+  }
+  /** 버튼에 걸린 주소. 누르는 것이 듣지 않을 때 직접 연다. */
+  function link(side) {
+    var best = { score: 0 };
+    document.querySelectorAll('a[href]').forEach(function (e) {
+      var s = /^http/.test(e.href) && !dead(e) ? score(e, WORD[side]) : 0;
+      if (s > best.score) best = { url: e.href, score: s };
+    });
+    return best.url;
   }
   function askFrames() {
     document.querySelectorAll('iframe').forEach(function (f) { f.contentWindow.postMessage({ __tvNear: 'ask' }, '*'); });
@@ -59,11 +74,18 @@
       seen: list.map(function (r) { return r.seen; }).filter(Boolean).join(' || ')
     };
   };
-  window.__tvGo = function (side) {
-    var from = null, top = look()[side];
-    frames.forEach(function (f) { if (f.found[side] > top) { top = f.found[side]; from = f.win; } });
+  // again: 눌러도 넘어가지 않았을 때. 이 페이지, 플레이어 순서로 주소를 찾아 연다.
+  window.__tvGo = function (side, again) {
+    if (again) {
+      var urls = [link(side)].concat(frames.map(function (f) { return f.found.link[side]; })).filter(Boolean);
+      if (urls.length) location.href = urls[0];
+      return urls.length > 0;
+    }
+    var from = null, here = look(), top = here[side], text = '페이지 ' + here.what[side];
+    frames.forEach(function (f) { if (f.found[side] > top) { top = f.found[side]; from = f.win; text = '플레이어 ' + f.found.what[side]; } });
     asked = performance.now();
     if (from) from.postMessage({ __tvNear: side }, '*'); else press(side);
+    return text;
   };
   function press(side) {
     var e = find(side).el;

@@ -17,6 +17,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -59,6 +60,8 @@ class BrowserActivity : Activity() {
     private var refused = 0
     private var near: JSONObject? = null
     private var nearUntil = 0L
+    private var going = false
+    private var goCount = 0
     private var recovered = false
     @Volatile private var adblock = true
     private var adblockHandler: ScriptHandler? = null
@@ -154,7 +157,10 @@ class BrowserActivity : Activity() {
             keepScreenOn()
             WebViewCompat.addWebMessageListener(web, "tvPlaying", setOf("*")) { _, message, _, _, _ ->
                 val text = message.data.orEmpty()
-                if (text.startsWith("영상 재생")) return@addWebMessageListener log(text.take(300).replace('\n', ' '))
+                if (text.startsWith("영상 재생")) {
+                    going = false // 페이지는 그대로 두고 영상만 바꾸는 사이트도 있다.
+                    return@addWebMessageListener log(text.take(300).replace('\n', ' '))
+                }
                 val times = text.split(' ').mapNotNull { it.toDoubleOrNull() }
                 when (times.size) {
                     0 -> keepScreenOn()
@@ -390,6 +396,8 @@ class BrowserActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         restoreFullscreen = false // 사용자가 조작하면 자동 복귀를 그만둔다.
+        // 웹 엔진이 먼저 받으면 길게 누르는 동안 전체화면이 풀린다.
+        if (fullscreen != null && event.keyCode == KeyEvent.KEYCODE_BACK) return event.dispatch(this, window.decorView.keyDispatcherState, this)
         // 주소를 입력하는 동안에는 방향키를 TV 키보드가 쓴다.
         if (!address.hasFocus()) {
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
@@ -462,10 +470,17 @@ class BrowserActivity : Activity() {
     }
 
     private fun goNear(side: String, label: String) {
-        log("${label}로 넘김")
         restoreFullscreen = true // 새 페이지가 열리면 전체화면으로 이어 본다.
-        web.evaluateJavascript("$nearJs;__tvGo('$side')", null)
+        val count = ++goCount // 같은 기록은 한 번만 남으므로 번호를 붙인다.
+        web.evaluateJavascript("$nearJs;__tvGo('$side')") { log("${label}로 넘김 #$count · ${it.trim('"')} · 지금 ${EventLog.short(web.url.orEmpty())}") }
         showHint("$label 여는 중…", 6_000)
+        going = true
+        web.postDelayed({
+            if (going) web.evaluateJavascript("__tvGo('$side', true)") { opened ->
+                log("$label 버튼이 안 들음 #$count · ${if (opened == "true") "주소로 이동" else "주소 없음"} · ${near?.optString("seen")}")
+                if (opened != "true") showHint("$label 버튼이 듣지 않아요", 3_000)
+            }
+        }, 3_000)
     }
 
     /** 좌우를 누르고 있으면 갈 곳만 점점 빠르게 보여주고, 손을 떼면 한 번에 옮긴다. */
@@ -581,11 +596,22 @@ class BrowserActivity : Activity() {
             fullscreen != null -> fullscreenCallback?.onCustomViewHidden()
             address.hasFocus() -> { address.clearFocus(); web.requestFocus() }
             web.canGoBack() -> web.goBack()
-            else -> AlertDialog.Builder(this).setTitle("리모웹을 종료하시겠습니까?")
-                .setPositiveButton("예") { _, _ -> finish() }
-                .setNegativeButton("아니오", null).show()
-                .getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus() // 뒤로를 연달아 누르다 꺼지지 않게
+            else -> askExit()
         }
+    }
+
+    /** 뒤로를 길게 누르면 어느 페이지에서든 종료할지 묻는다. */
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BACK) return super.onKeyLongPress(keyCode, event)
+        askExit()
+        return true
+    }
+
+    private fun askExit() {
+        AlertDialog.Builder(this).setTitle("리모웹을 종료하시겠습니까?")
+            .setPositiveButton("예") { _, _ -> finish() }
+            .setNegativeButton("아니오", null).show()
+            .getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus() // 뒤로를 연달아 누르다 꺼지지 않게
     }
 
     override fun onResume() {
@@ -649,6 +675,7 @@ class BrowserActivity : Activity() {
     private inner class Client : WebViewClient() {
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
             address.setText(url)
+            going = false
             // 구형 WebView는 문서 시작 스크립트를 지원하지 않는다.
             if (adblock && adblockHandler == null) view.evaluateJavascript(adblockJs, null)
             if (colorHandler == null) view.evaluateJavascript(playingJs, null)
@@ -720,6 +747,12 @@ class BrowserActivity : Activity() {
     }
 
     private inner class Chrome : WebChromeClient() {
+        // 플레이어가 페이지를 옮기려다 막히면 이유가 여기로 온다.
+        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+            if (going && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) log("넘기는 중 오류 · ${message.message().take(200)}")
+            return false
+        }
+
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
             fullscreen = view
             fullscreenCallback = callback
