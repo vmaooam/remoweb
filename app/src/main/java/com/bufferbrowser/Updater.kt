@@ -103,7 +103,8 @@ object Updater {
             activity.startActivity(
                 Intent(Intent.ACTION_VIEW)
                     .setDataAndType(FileProvider.getUriForFile(activity, "${activity.packageName}.files", file), "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+                    // 지난 업데이트에서 "열기"를 누르면 설치 앱의 빈 화면이 남는다. 치우지 않으면 새 설치 화면 대신 그것만 불려 나온다.
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
             )
             EventLog.add(activity, "설치 화면 부름")
         }.onFailure { failed(activity.applicationContext, it.toString()) }
