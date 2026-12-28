@@ -134,6 +134,21 @@ class BrowserActivity : Activity() {
                 }
                 colorButton = this
             })
+            addView(Button(context).apply {
+                fun refresh() {
+                    val on = prefs.getBoolean("awake", false)
+                    text = if (on) "잠들지 않기 켬" else "잠들지 않기 끔"
+                    val service = Intent(context, AwakeService::class.java)
+                    // startForegroundService는 앱이 5초 넘게 걸려 뜨면 앱을 죽인다.
+                    if (on) context.startService(service) else context.stopService(service)
+                }
+                refresh()
+                setOnClickListener {
+                    prefs.edit().putBoolean("awake", !prefs.getBoolean("awake", false)).apply()
+                    log(if (prefs.getBoolean("awake", false)) "잠들지 않기 켬" else "잠들지 않기 끔")
+                    refresh()
+                }
+            })
             addView(pinText)
         }
         web = WebView(this).apply {
