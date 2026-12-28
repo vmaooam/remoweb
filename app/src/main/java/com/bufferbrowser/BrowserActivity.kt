@@ -417,7 +417,7 @@ class BrowserActivity : Activity() {
         if (!address.hasFocus()) {
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
                 if (event.action == KeyEvent.ACTION_UP) web.removeCallbacks(askReload)
-                else if (event.repeatCount == 0) web.postDelayed(askReload, 3_500)
+                else if (event.repeatCount == 0) web.postDelayed(askReload, 2_500)
             }
             // 전체화면에서는 영상 조작이 기본이고, 위 키로 커서를 부른 동안에만 마우스가 된다.
             if (fullscreen != null && cursor.visibility != View.VISIBLE && videoKey(event)) return true
@@ -430,7 +430,7 @@ class BrowserActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
-    /** 확인을 3.5초 누르고 있으면 페이지를 새로 열지 묻는다. 영상이 멈춘 채 돌아오지 않을 때 쓴다. */
+    /** 확인을 2.5초 누르고 있으면 페이지를 새로 열지 묻는다. 영상이 멈춘 채 돌아오지 않을 때 쓴다. */
     private val askReload = Runnable {
         val full = fullscreen != null
         // 누르기 시작할 때 재생/일시정지가 바뀌었으므로 되돌린다.
