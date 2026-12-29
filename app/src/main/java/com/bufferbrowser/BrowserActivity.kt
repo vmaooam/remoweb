@@ -136,7 +136,8 @@ class BrowserActivity : Activity() {
                 colorButton = this
             })
             addView(Button(context).apply {
-                setOnClickListener { awakeApp()?.let(::startActivity) ?: Updater.installAwake(this@BrowserActivity) }
+                text = "잠들지 않기 설치"
+                setOnClickListener { Updater.installAwake(this@BrowserActivity) }
                 awakeButton = this
             })
             addView(pinText)
@@ -230,7 +231,7 @@ class BrowserActivity : Activity() {
     }
 
     /** TV를 꺼도 블루투스 리모컨 신호를 받게 하는 별도 앱. 리모웹을 끄거나 업데이트해도 계속 돌아야 해서 나눴다. */
-    private fun awakeApp() = packageManager.getLaunchIntentForPackage(Updater.AWAKE)
+    private fun awakeInstalled() = packageManager.getLaunchIntentForPackage(Updater.AWAKE) != null
 
     private fun applyAdblock() {
         adblockHandler?.remove()
@@ -636,7 +637,7 @@ class BrowserActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Updater.check(this)
-        awakeButton.text = if (awakeApp() == null) "잠들지 않기 설치" else "잠들지 않기"
+        awakeButton.visibility = if (awakeInstalled()) View.GONE else View.VISIBLE
         web.postDelayed(sample, SAMPLE_MS)
         val store = object : PageServer.TokenStore {
             override fun all() = prefs.getStringSet("tokens", emptySet())!!
