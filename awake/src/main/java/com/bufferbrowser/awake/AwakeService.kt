@@ -1,4 +1,4 @@
-package com.bufferbrowser
+package com.bufferbrowser.awake
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -17,7 +17,7 @@ class AwakeService : Service() {
     private var offAt = 0L
     private var awakeAt = 0L
 
-    /** 정말 안 잠들었는지 로그로 확인한다. uptimeMillis는 잠든 동안 멈춘다. */
+    /** 정말 안 잠들었는지 기록한다. uptimeMillis는 잠든 동안 멈춘다. */
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
@@ -25,8 +25,7 @@ class AwakeService : Service() {
                 awakeAt = SystemClock.uptimeMillis()
             } else if (offAt != 0L) {
                 val off = SystemClock.elapsedRealtime() - offAt
-                val slept = off - (SystemClock.uptimeMillis() - awakeAt)
-                EventLog.add(context, "TV 화면 켜짐 · 꺼져 있던 시간 ${off / 1000}초 · 그중 잠든 시간 ${slept / 1000}초")
+                Awake.record(context, off, off - (SystemClock.uptimeMillis() - awakeAt))
                 offAt = 0
             }
         }

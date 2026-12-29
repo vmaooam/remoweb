@@ -47,6 +47,7 @@ class BrowserActivity : Activity() {
     private lateinit var address: EditText
     private lateinit var pinText: TextView
     private lateinit var colorButton: Button
+    private lateinit var awakeButton: Button
     private lateinit var playButton: Button
     private lateinit var cursor: CursorView
     private lateinit var hint: TextView
@@ -135,19 +136,8 @@ class BrowserActivity : Activity() {
                 colorButton = this
             })
             addView(Button(context).apply {
-                fun refresh() {
-                    val on = prefs.getBoolean("awake", false)
-                    text = if (on) "잠들지 않기 켬" else "잠들지 않기 끔"
-                    val service = Intent(context, AwakeService::class.java)
-                    // startForegroundService는 앱이 5초 넘게 걸려 뜨면 앱을 죽인다.
-                    if (on) context.startService(service) else context.stopService(service)
-                }
-                refresh()
-                setOnClickListener {
-                    prefs.edit().putBoolean("awake", !prefs.getBoolean("awake", false)).apply()
-                    log(if (prefs.getBoolean("awake", false)) "잠들지 않기 켬" else "잠들지 않기 끔")
-                    refresh()
-                }
+                setOnClickListener { awakeApp()?.let(::startActivity) ?: Updater.installAwake(this@BrowserActivity) }
+                awakeButton = this
             })
             addView(pinText)
         }
@@ -238,6 +228,9 @@ class BrowserActivity : Activity() {
         // 연결 번호가 주소줄에 있으므로 태블릿을 연결하기 전에는 보이게 둔다.
         if (!paired()) bar.visibility = View.VISIBLE
     }
+
+    /** TV를 꺼도 블루투스 리모컨 신호를 받게 하는 별도 앱. 리모웹을 끄거나 업데이트해도 계속 돌아야 해서 나눴다. */
+    private fun awakeApp() = packageManager.getLaunchIntentForPackage(Updater.AWAKE)
 
     private fun applyAdblock() {
         adblockHandler?.remove()
@@ -643,6 +636,7 @@ class BrowserActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Updater.check(this)
+        awakeButton.text = if (awakeApp() == null) "잠들지 않기 설치" else "잠들지 않기"
         web.postDelayed(sample, SAMPLE_MS)
         val store = object : PageServer.TokenStore {
             override fun all() = prefs.getStringSet("tokens", emptySet())!!

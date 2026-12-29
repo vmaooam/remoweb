@@ -8,16 +8,20 @@ import android.os.Handler
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 새 버전 확인과 설치. 서버에는 version.json {"code":5,"name":"0.5","apk":"remoweb-0.5.apk","notes":"..."}과 APK를 둔다.
+ * 새 버전 확인과 설치. 서버에는 version.json {"code":5,"name":"0.5","apk":"remoweb-0.5.apk","notes":"...","awake":1}과 APK를 둔다.
+ * awake는 "잠들지 않기" 앱(awake.apk)의 versionCode다. 그 앱에는 인터넷 권한이 없어 리모웹이 대신 확인한다.
  * 서명이 다른 APK와 낮은 버전은 안드로이드가 거부한다.
  */
 object Updater {
+    const val AWAKE = "com.bufferbrowser.awake"
+    private const val AWAKE_APK = "awake.apk"
     private const val EVERY_MS = 6 * 3_600_000L
     @Volatile private var checkedAt = -EVERY_MS
 
@@ -31,9 +35,13 @@ object Updater {
         Thread {
             runCatching {
                 val json = JSONObject(connect("version.json").inputStream.bufferedReader().readText())
-                if (json.getInt("code") > BuildConfig.VERSION_CODE) {
-                    activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) ask(activity, json) }
+                val awake = runCatching { PackageInfoCompat.getLongVersionCode(activity.packageManager.getPackageInfo(AWAKE, 0)) }.getOrDefault(Long.MAX_VALUE)
+                val (title, notes, apk) = when {
+                    json.getInt("code") > BuildConfig.VERSION_CODE -> Triple("새 버전 ${json.getString("name")}이 있습니다", json.optString("notes"), json.getString("apk"))
+                    json.optLong("awake") > awake -> Triple("잠들지 않기 앱의 새 버전이 있습니다", "", AWAKE_APK)
+                    else -> return@Thread
                 }
+                activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) ask(activity, title, notes, apk) }
             }.onFailure {
                 checkedAt = -EVERY_MS // TV를 막 켜서 인터넷이 아직이면 다음에 화면이 뜰 때 다시 확인한다.
                 EventLog.add(activity.applicationContext, "업데이트 확인 실패: $it")
@@ -41,10 +49,12 @@ object Updater {
         }.start()
     }
 
-    private fun ask(activity: Activity, json: JSONObject) {
-        AlertDialog.Builder(activity).setTitle("새 버전 ${json.getString("name")}이 있습니다")
-            .setMessage(json.optString("notes"))
-            .setPositiveButton("업데이트") { _, _ -> download(activity, json.getString("apk")) }
+    fun installAwake(activity: Activity) = download(activity, AWAKE_APK)
+
+    private fun ask(activity: Activity, title: String, notes: String, apk: String) {
+        AlertDialog.Builder(activity).setTitle(title)
+            .setMessage(notes)
+            .setPositiveButton("업데이트") { _, _ -> download(activity, apk) }
             .setNegativeButton("나중에", null).show()
             .getButton(AlertDialog.BUTTON_POSITIVE).requestFocus() // 리모컨으로 바로 누를 수 있게
     }
@@ -54,7 +64,7 @@ object Updater {
     private fun download(activity: Activity, apk: String) {
         val context = activity.applicationContext
         val file = File(context.cacheDir, "update/remoweb.apk").apply { parentFile?.mkdirs() }
-        val dialog = AlertDialog.Builder(activity).setTitle("새 버전을 받는 중입니다").setMessage("0%")
+        val dialog = AlertDialog.Builder(activity).setTitle("내려받는 중입니다").setMessage("0%")
             .setPositiveButton("설치", null).show()
         dialog.setCanceledOnTouchOutside(false)
         val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -81,14 +91,15 @@ object Updater {
                         }
                     }
                 }
-                EventLog.add(context, "업데이트 받음 $apk · ${(SystemClock.elapsedRealtime() - started) / 1000}초")
+                EventLog.add(context, "받음 $apk · ${(SystemClock.elapsedRealtime() - started) / 1000}초")
                 activity.runOnUiThread {
                     if (!dialog.isShowing || activity.isDestroyed) return@runOnUiThread
-                    dialog.setTitle("새 버전을 받았습니다")
+                    dialog.setTitle("다 받았습니다")
                     dialog.setMessage("설치 화면이 안 보이면 설치를 눌러 주세요")
                     button.isEnabled = true
                     button.requestFocus()
                     install(activity, file)
+                    if (apk == AWAKE_APK) dialog.dismiss() // 리모웹은 꺼지지 않으므로 설치하고 돌아오면 창이 남는다.
                 }
             }.onFailure {
                 activity.runOnUiThread { if (!activity.isDestroyed) dialog.dismiss() }
