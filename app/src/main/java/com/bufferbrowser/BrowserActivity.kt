@@ -638,6 +638,8 @@ class BrowserActivity : Activity() {
         super.onStart()
         Updater.check(this)
         awakeButton.visibility = if (awakeInstalled()) View.GONE else View.VISIBLE
+        // 메모리 정리 앱 등이 강제 종료했으면 다시 깨운다. 사용자가 꺼 뒀으면 그 앱이 알아서 무시한다.
+        sendBroadcast(Intent().setClassName(Updater.AWAKE, "${Updater.AWAKE}.StartReceiver").addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES))
         web.postDelayed(sample, SAMPLE_MS)
         val store = object : PageServer.TokenStore {
             override fun all() = prefs.getStringSet("tokens", emptySet())!!

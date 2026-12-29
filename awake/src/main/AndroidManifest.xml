@@ -22,8 +22,9 @@
         <service android:name=".AwakeService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keep the TV awake for Bluetooth remotes" />
         </service>
-        <!-- TV를 다시 켜거나 이 앱을 업데이트하면 멈추므로 스스로 다시 시작한다. -->
-        <receiver android:name=".StartReceiver" android:exported="false">
+        <!-- TV를 다시 켜거나 이 앱을 업데이트하면 멈추므로 스스로 다시 시작한다.
+             강제 종료되면 스스로는 못 켜지므로 리모웹이 켜질 때 깨운다. 그래서 밖에서 부를 수 있게 열어 둔다. -->
+        <receiver android:name=".StartReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
