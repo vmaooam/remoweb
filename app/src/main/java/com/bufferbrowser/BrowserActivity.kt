@@ -167,6 +167,12 @@ class BrowserActivity : Activity() {
                     going = false // 페이지는 그대로 두고 영상만 바꾸는 사이트도 있다.
                     return@addWebMessageListener log(text.take(300).replace('\n', ' '))
                 }
+                if (text.startsWith("막힌 곳")) {
+                    log(text.take(100))
+                    refused = 0
+                    if ("못" in text) renew() else showHint("막힌 곳을 조금 건너뜁니다…", 8_000)
+                    return@addWebMessageListener
+                }
                 val times = text.split(' ').mapNotNull { it.toDoubleOrNull() }
                 when (times.size) {
                     0 -> keepScreenOn()
@@ -429,15 +435,60 @@ class BrowserActivity : Activity() {
         val full = fullscreen != null
         // 누르기 시작할 때 재생/일시정지가 바뀌었으므로 되돌린다.
         if (full && cursor.visibility != View.VISIBLE) web.evaluateJavascript("$videoKeys;__tvVideo('toggle')", null)
+        position = null
+        web.evaluateJavascript("$videoKeys;__tvVideo('where')", null)
         AlertDialog.Builder(this).setTitle("새로고침하시겠습니까?")
             .setPositiveButton("예") { _, _ ->
                 log("직접 새로고침")
                 restoreFullscreen = full
                 web.reload()
+                reloadedAt = position?.first ?: 0.0
+                unstick(4)
                 showHint("다시 불러오는 중…", 6_000)
             }
             .setNegativeButton("아니오", null).show()
             .getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
+    }
+
+    private var unstickNext: Runnable? = null
+    private var stuckTicks = 0
+    private var reloadedAt = 0.0
+
+    /** 서버가 어떤 조각만 못 주면 새로고침해도 같은 곳에서 다시 막힌다. 지켜보다가 멈추면 먼저 조금 앞으로 넘기고,
+     *  그래도 안 되면 새로고침한다. ticks는 몇 번(2초마다) 멈춰 있으면 넘길지다. */
+    private fun unstick(ticks: Int) {
+        web.removeCallbacks(unstickNext)
+        stuckTicks = ticks
+        var left = 45
+        var still = 0
+        var last = position
+        val watch = object : Runnable {
+            override fun run() {
+                still = if (position == last) still + 1 else 0
+                last = position
+                // 플레이어가 포기하고 영상을 치웠거나 멈춰 둔 경우다.
+                if (refused >= 10 && still >= 4 && renew()) return
+                web.evaluateJavascript("if(window.__tvVideo){__tvVideo({unstick:$stuckTicks,from:$reloadedAt});__tvVideo('where')}", null)
+                if (--left > 0) web.postDelayed(this, 2_000) else unstickNext = null
+            }
+        }
+        unstickNext = watch
+        web.postDelayed(watch, 2_000)
+    }
+
+    /** 없어진 영상이면 되풀이하지 않게 5분에 한 번만 한다. */
+    private fun renew(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - renewedAt < 5 * 60_000) return false
+        renewedAt = now
+        refused = 0
+        reloadedAt = if (unstickNext != null) position?.first ?: 0.0 else 0.0
+        log("재생이 막힘 · 새로고침")
+        restoreFullscreen = fullscreen != null
+        web.reload()
+        showHint("영상이 막혀 다시 불러오는 중…", 6_000)
+        unstick(4)
+        return true
     }
 
     /** ▼를 누르면 이전화/다음화를 고르는 상태가 된다. 5초 안에 ◀ ▶를 누르면 넘길지 묻는다. */
@@ -670,6 +721,8 @@ class BrowserActivity : Activity() {
     override fun onStop() {
         web.removeCallbacks(sample)
         web.removeCallbacks(askReload)
+        web.removeCallbacks(unstickNext)
+        unstickNext = null
         web.removeCallbacks(recovery) // 앱을 나간 뒤에 영상이 저절로 뜨지 않게
         registration?.let { runCatching { nsd.unregisterService(it) } }
         server?.stop()
@@ -680,6 +733,7 @@ class BrowserActivity : Activity() {
         if (isFinishing) Updater.reset()
         web.removeCallbacks(recovery)
         web.removeCallbacks(allowSleep)
+        web.removeCallbacks(unstickNext)
         web.destroy()
         super.onDestroy()
     }
@@ -721,7 +775,7 @@ class BrowserActivity : Activity() {
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             log("HTTP ${response.statusCode} ${EventLog.short(request.url.toString())}")
-            // 오래 보면 영상 주소의 기한이 끝나 조각이 줄줄이 403으로 막히거나 410이 온다. 페이지를 새로 열어야 이어진다.
+            // 조각 하나가 깨졌거나 영상 주소의 기한이 끝나면 403이 되풀이된다. 어느 쪽인지는 조금 넘겨 봐야 안다.
             val now = SystemClock.elapsedRealtime()
             if (response.statusCode == 403) {
                 if (now - refusedAt > 30_000) {
@@ -730,15 +784,14 @@ class BrowserActivity : Activity() {
                 }
                 refused++
             }
-            val expired = response.statusCode == 410 || fullscreen != null && refused >= 10
-            // 없어진 영상이면 되풀이하지 않게 5분에 한 번만 한다.
-            if (!expired || request.isForMainFrame || now - renewedAt < 5 * 60_000) return
-            renewedAt = now
-            refused = 0
-            log("재생 시간 만료 · 새로고침")
-            restoreFullscreen = fullscreen != null
-            view.reload()
-            showHint("재생 시간이 끝나 다시 불러오는 중…", 6_000)
+            if (refused >= 3 && fullscreen != null) {
+                if (unstickNext == null) {
+                    reloadedAt = 0.0
+                    unstick(2)
+                } else stuckTicks = 2
+            }
+            // 410은 기한이 끝난 것이라 페이지를 새로 열어야 이어진다.
+            if (response.statusCode == 410 && !request.isForMainFrame) renew()
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
