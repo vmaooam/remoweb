@@ -12,7 +12,7 @@
   function area(e) { var r = e.getBoundingClientRect(); return r.width * r.height; }
   function largest(list) { return list.sort(function (a, b) { return area(b) - area(a); })[0]; }
 
-  // cmd: 'toggle', 이동할 초, 지금 위치를 앱에 알리는 'where', 막힌 곳을 넘기는 { unstick: 횟수, from: 새로고침 전 위치 }
+  // cmd: 'toggle', 이동할 초, 지금 위치를 앱에 알리는 'where', 막힌 곳을 넘기는 { unstick: 횟수, from: 새로고침 전 위치, skip: 넘길 초 }
   window.__tvVideo = function (cmd) {
     var el = document.fullscreenElement;
     if (el && el.tagName === 'IFRAME') return send(el, cmd);
@@ -21,7 +21,7 @@
     if (!v) return find(root.shadowRoot || root, 'IFRAME').forEach(function (f) { send(f, cmd); });
     if (cmd === 'toggle') { if (v.paused) v.play(); else { v.pause(); ahead(v); } }
     else if (cmd === 'where') { if (window.tvPlaying && isFinite(v.duration)) tvPlaying.postMessage(v.currentTime + ' ' + v.duration); }
-    else if (cmd.unstick) unstick(v, cmd.unstick, cmd.from);
+    else if (cmd.unstick) unstick(v, cmd.unstick, cmd.from, cmd.skip);
     else v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + cmd));
   };
   // 멈춰 둔 동안 앞으로 몇 초를 받아 두었는지 2초마다 앱에 알린다.
@@ -33,20 +33,20 @@
     clearTimeout(v.__tvAhead);
     v.__tvAhead = setTimeout(ahead, 2000, v);
   }
-  // 앱이 영상이 막혔을 만할 때 2초마다 부른다. 서버가 못 주는 조각에 걸려 ticks번 내리 그대로면 6초 앞으로 넘긴다.
+  // 앱이 영상이 막혔을 만할 때 2초마다 부른다. 서버가 못 주는 조각에 걸려 ticks번 내리 그대로면 skip초 앞으로 넘긴다.
   // 막힌 조각의 맨 앞에서 멈추므로 조각 길이(보통 4~6초)보다 덜 넘기면 소용없다. 플레이어는 최대 8초 쉬었다가 다시 받으므로
-  // 10초를 더 기다려 보고, 그래도 막혀 있으면 앱에 알린다. 짧은 광고는 건드리지 않는다.
+  // 10초를 더 기다려 보고, 그래도 막혀 있거나 skip이 0이면 앱에 알린다. 짧은 광고는 건드리지 않는다.
   // 새로고침한 뒤 첫 조각부터 막히면 0초에 머무르므로, 그때는 새로고침 전 위치에서 넘긴다.
-  function unstick(v, ticks, from) {
+  function unstick(v, ticks, from, skip) {
     var s = v.__tvStuck || (v.__tvStuck = { at: -1, same: 0 }), at = v.currentTime, t = at || from;
     s.same = !v.paused && !v.ended && v.duration > 60 && t > 0 && at === s.at ? s.same + 1 : 0;
     if (at !== s.at) s.skipped = false; // 풀려서 재생되고 있다.
     s.at = at;
-    if (s.same < (s.skipped ? 5 : ticks) || t + 6 >= v.duration) return;
+    if (s.same < (s.skipped ? 5 : ticks) || t + skip >= v.duration) return;
     s.same = 0;
-    s.skipped = !s.skipped;
+    s.skipped = skip > 0 && !s.skipped;
     if (s.skipped) {
-      v.currentTime = t + 6;
+      v.currentTime = t + skip;
       s.at = v.currentTime;
     }
     if (window.tvPlaying) tvPlaying.postMessage('막힌 곳 ' + (s.skipped ? '넘김' : '못 넘김') + ' · ' + Math.round(t) + '초');

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -46,8 +47,6 @@ class BrowserActivity : Activity() {
     private lateinit var bar: View
     private lateinit var address: EditText
     private lateinit var pinText: TextView
-    private lateinit var colorButton: Button
-    private lateinit var awakeButton: Button
     private lateinit var playButton: Button
     private lateinit var cursor: CursorView
     private lateinit var hint: TextView
@@ -114,33 +113,8 @@ class BrowserActivity : Activity() {
             addView(Button(context).apply { text = "◀"; setOnClickListener { if (web.canGoBack()) web.goBack() } })
             addView(Button(context).apply { text = "⟳"; setOnClickListener { web.reload() } })
             addView(address, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(Button(context).apply {
-                fun label() { text = if (adblock) "광고 차단 켬" else "광고 차단 끔" }
-                label()
-                setOnClickListener {
-                    adblock = !adblock
-                    // 잘못 막은 그림이 있을 수 있으니 끄면 기억한 광고도 잊는다.
-                    if (!adblock) adImages = emptySet()
-                    prefs.edit().putBoolean("adblock", adblock).putString("adImages", adImages.joinToString("\n")).apply()
-                    label()
-                    applyAdblock()
-                    web.reload()
-                }
-            })
-            addView(Button(context).apply {
-                text = ColorBoost.label(context)
-                setOnClickListener {
-                    ColorBoost.next(context)
-                    applyColor()
-                }
-                colorButton = this
-            })
-            addView(Button(context).apply {
-                text = "잠들지 않기 설치"
-                setOnClickListener { Updater.installAwake(this@BrowserActivity) }
-                awakeButton = this
-            })
             addView(pinText)
+            addView(Button(context).apply { text = "⚙"; textSize = 20f; contentDescription = "설정"; setOnClickListener { showSettings() } })
         }
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -239,6 +213,42 @@ class BrowserActivity : Activity() {
     /** TV를 꺼도 블루투스 리모컨 신호를 받게 하는 별도 앱. 리모웹을 끄거나 업데이트해도 계속 돌아야 해서 나눴다. */
     private fun awakeInstalled() = packageManager.getLaunchIntentForPackage(Updater.AWAKE) != null
 
+    /** 막힌 곳에서 몇 초 건너뛸지. 0이면 건너뛰지 않고 바로 새로고침한다. */
+    private fun skipSeconds() = if (prefs.getBoolean("skipOn", true)) prefs.getInt("skipSeconds", 6) else 0
+
+    private fun showSettings() {
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 0) }
+        val labels = mutableListOf<() -> Unit>()
+        fun row(label: () -> String, enabled: () -> Boolean = { true }, action: () -> Unit) = rows.addView(Button(this).apply {
+            // 멀리서도 지금 고른 줄이 보이게 한다.
+            backgroundTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(0xFF82B1FF.toInt(), 0xFFE0E0E0.toInt()))
+            labels += { text = label(); isEnabled = enabled() }
+            setOnClickListener { action(); labels.forEach { it() } }
+        }, -1, -2)
+        row({ if (adblock) "광고 차단 켬" else "광고 차단 끔" }) {
+            adblock = !adblock
+            // 잘못 막은 그림이 있을 수 있으니 끄면 기억한 광고도 잊는다.
+            if (!adblock) adImages = emptySet()
+            prefs.edit().putBoolean("adblock", adblock).putString("adImages", adImages.joinToString("\n")).apply()
+            applyAdblock()
+            web.reload()
+        }
+        row({ ColorBoost.label(this) }) {
+            ColorBoost.next(this)
+            applyColor()
+        }
+        row({ if (skipSeconds() > 0) "영상이 막히면 건너뛰기 켬" else "영상이 막히면 건너뛰기 끔 (바로 새로고침)" }) {
+            prefs.edit().putBoolean("skipOn", skipSeconds() == 0).apply()
+        }
+        row({ "건너뛰는 시간 ${prefs.getInt("skipSeconds", 6)}초" }, { skipSeconds() > 0 }) {
+            prefs.edit().putInt("skipSeconds", SKIPS[(SKIPS.indexOf(skipSeconds()) + 1) % SKIPS.size]).apply()
+        }
+        if (!awakeInstalled()) row({ "잠들지 않기 설치" }) { Updater.installAwake(this) }
+        labels.forEach { it() }
+        AlertDialog.Builder(this).setTitle("설정").setView(rows).setPositiveButton("닫기", null).show()
+        rows.getChildAt(0).requestFocus()
+    }
+
     private fun applyAdblock() {
         adblockHandler?.remove()
         adblockHandler = null
@@ -271,7 +281,6 @@ class BrowserActivity : Activity() {
         colorHandler?.remove()
         colorHandler = null
         val js = ColorBoost.js(ColorBoost.level(this))
-        colorButton.text = ColorBoost.label(this)
         web.evaluateJavascript(js, null)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             colorHandler = WebViewCompat.addDocumentStartJavaScript(web, js, setOf("*"))
@@ -443,7 +452,7 @@ class BrowserActivity : Activity() {
                 restoreFullscreen = full
                 web.reload()
                 reloadedAt = position?.first ?: 0.0
-                unstick(4)
+                if (skipSeconds() > 0) unstick(4)
                 showHint("다시 불러오는 중…", 6_000)
             }
             .setNegativeButton("아니오", null).show()
@@ -468,7 +477,7 @@ class BrowserActivity : Activity() {
                 last = position
                 // 플레이어가 포기하고 영상을 치웠거나 멈춰 둔 경우다.
                 if (refused >= 10 && still >= 4 && renew()) return
-                web.evaluateJavascript("if(window.__tvVideo){__tvVideo({unstick:$stuckTicks,from:$reloadedAt});__tvVideo('where')}", null)
+                web.evaluateJavascript("if(window.__tvVideo){__tvVideo({unstick:$stuckTicks,from:$reloadedAt,skip:${skipSeconds()}});__tvVideo('where')}", null)
                 if (--left > 0) web.postDelayed(this, 2_000) else unstickNext = null
             }
         }
@@ -688,7 +697,6 @@ class BrowserActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Updater.check(this)
-        awakeButton.visibility = if (awakeInstalled()) View.GONE else View.VISIBLE
         // 메모리 정리 앱 등이 강제 종료했으면 다시 깨운다. 사용자가 꺼 뒀으면 그 앱이 알아서 무시한다.
         sendBroadcast(Intent().setClassName(Updater.AWAKE, "${Updater.AWAKE}.StartReceiver").addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES))
         web.postDelayed(sample, SAMPLE_MS)
@@ -847,6 +855,7 @@ class BrowserActivity : Activity() {
     companion object {
         private const val SAMPLE_MS = 300_000L
         private const val SLEEP_MS = 15 * 60_000L
+        private val SKIPS = listOf(3, 6, 10, 15, 20)
         /** 화면을 다시 만들어도 남아 있어야 한다. */
         private var restoreFullscreen = false
         private var renewedAt = -5 * 60_000L
